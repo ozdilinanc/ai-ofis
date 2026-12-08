@@ -13,7 +13,7 @@ Olan biteni küçük bir 3D ofiste izlersin: kim hangi masada çalışıyor, lid
 Gerekenler: Node.js 20 veya üstü, Git ve Claude Code.
 
 ```powershell
-git clone <bu reponun adresi> ai-ofis
+git clone https://github.com/ozdilinanc/ai-ofis
 ```
 
 ```powershell
