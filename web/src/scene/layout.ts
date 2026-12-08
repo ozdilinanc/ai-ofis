@@ -16,6 +16,7 @@ const BRAND: Record<string, { color: string; accessory: Accessory }> = {
   claude: { color: "#d97757", accessory: "crown" },
   codex: { color: "#10a37f", accessory: "headphones" },
   gemini: { color: "#4b8bf5", accessory: "beret" },
+  aistudio: { color: "#f4b400", accessory: "beret" },
 };
 
 function hash(s: string) { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }

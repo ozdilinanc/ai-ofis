@@ -1,8 +1,9 @@
 import { codexAdapter } from "./codex.js";
 import { geminiAdapter } from "./gemini.js";
+import { aiStudioAdapter } from "./aistudio.js";
 import type { WorkerAdapter, WorkerInfo } from "./types.js";
 
-export const getAdapters = (): WorkerAdapter[] => [codexAdapter, geminiAdapter];
+export const getAdapters = (): WorkerAdapter[] => [codexAdapter, geminiAdapter, aiStudioAdapter];
 
 let cache: { at: number; infos: WorkerInfo[] } | null = null;
 export const clearDetectCache = () => { cache = null; };

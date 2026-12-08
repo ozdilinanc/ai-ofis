@@ -14,7 +14,7 @@ export function registerGorselUret(server: McpServer, ctx: ToolContext) {
     },
   }, async a => {
     const prompt = `Şu görseli üret ve tam olarak şu yola kaydet: ${a.hedef_yol}\n(Klasör yoksa oluştur.)\n\nTarif: ${a.aciklama}`;
-    const o = await runTask(ctx, { prompt, title: `Görsel: ${a.aciklama}`, type: "image", parent: a.ust_gorev });
+    const o = await runTask(ctx, { prompt, title: `Görsel: ${a.aciklama}`, type: "image", parent: a.ust_gorev, outputPath: a.hedef_yol });
     if ("durum" in o && o.durum === "manual") {
       ctx.emit({ kind: "needs_user", from: "claude", text: `Görsel elle üretilmeli: ${a.hedef_yol}` });
       const p = `${a.aciklama}`;

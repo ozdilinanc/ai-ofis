@@ -16,7 +16,8 @@ export function registerToplanti(server: McpServer, ctx: ToolContext) {
       tur: z.number().int().min(1).max(MAX_ROUNDS).optional(),
     },
   }, async a => {
-    const infos = (await ctx.detect()).filter(i => i.available && (!a.katilimcilar?.length || a.katilimcilar.includes(i.id)));
+    // An API-only worker cannot read the files under discussion (and may be on a free tier): only when named.
+    const infos = (await ctx.detect()).filter(i => i.available && (a.katilimcilar?.length ? a.katilimcilar.includes(i.id) : !i.textOnly));
     const people = infos.slice(0, MAX_PEOPLE).map(i => {
       const c = choose("research", [i], loadState(), { size: "normal", rng: ctx.rng, now: ctx.now() });
       return c && c !== "manual" ? c : null;

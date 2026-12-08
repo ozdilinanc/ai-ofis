@@ -21,7 +21,7 @@ export function registerEkipDurumu(server: McpServer, ctx: ToolContext) {
         .map(([t, st]) => ({ tur: t as TaskType, ort: +(st!.scoreSum / st!.scored).toFixed(1), is: st!.runs }))
         .sort((a, b) => b.ort - a.ort).slice(0, 3);
       ctx.emit({ kind: "worker_status", from: key, text: durum, meta: { available: i.available, images: i.canGenerateImages, until: s.cooldownUntil[key] } });
-      return { anahtar: key, isci: i.id, model: m ?? null, durum, gorsel: i.canGenerateImages, gunluk: `${calls[i.id] ?? 0}/${s.limits.dailyCalls[i.id] ?? "?"}`, iyi_oldugu: best };
+      return { anahtar: key, isci: i.id, model: m ?? null, durum, gorsel: i.canGenerateImages, sadece_metin: !!i.textOnly, ...(i.note ? { not: i.note } : {}), gunluk: `${calls[i.id] ?? 0}/${s.limits.dailyCalls[i.id] ?? "?"}`, iyi_oldugu: best };
     }));
     ctx.emit({ kind: "worker_status", from: "claude", text: "ekip", meta: { roster: rows.map(r => r.anahtar) } });
     const text = rows.map(r => `• ${r.anahtar}: ${r.durum}, bugün ${r.gunluk}`).join("\n") || "Hiç işçi yok.";

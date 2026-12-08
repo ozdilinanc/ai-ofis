@@ -17,7 +17,7 @@ export function labelFor(id: AgentId): string {
   if (id === "claude") return "Claude · lider";
   if (id.startsWith("sub:")) return id.slice(4);
   const [w, m] = id.split(":");
-  const name = w.charAt(0).toUpperCase() + w.slice(1);
+  const name = w === "aistudio" ? "AI Studio" : w.charAt(0).toUpperCase() + w.slice(1);
   return m ? `${name} · ${m}` : name;
 }
 

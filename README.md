@@ -44,6 +44,18 @@ Kurulum betiği giriş yapmaz; bunu sen yaparsın, bir kez.
 
 Gemini işçisi Antigravity CLI (`agy`) üzerinden çalışır. Google, kişisel hesaplar için eski Gemini CLI’ı kapattı; `gemini` komutu artık “This client is no longer supported” hatası veriyor. Antigravity masaüstü uygulamasında giriş yaptıysan `agy` aynı girişi kullanır. Kurulum `agy`’yi PATH’e eklemez; eklenti onu kendi klasöründe (`%LOCALAPPDATA%agyin`) bulur.
 
+### İsteğe bağlı: AI Studio (Gemini API anahtarı)
+
+Google AI Studio’dan ücretsiz bir API anahtarı alıp ofise ek bir işçi olarak bağlayabilirsin. Bu işçi sadece API’dir: proje dosyalarını göremez, yalnızca araştırma ve görsel işi alır. Codex ve Antigravity limite takıldığında yedek kota olarak işe yarar.
+
+1. https://aistudio.google.com/apikey adresinden bir anahtar oluştur.
+2. Anahtarı şu yollardan birine koy (eklenti anahtarı hiçbir yere yazmaz, loglamaz):
+   - ortam değişkeni `GEMINI_API_KEY` (ya da `GOOGLE_API_KEY`), veya
+   - `~/.ai-ofis/gemini-api-key` dosyası (içinde yalnızca anahtar olsun).
+3. Claude Code’u yeniden başlat. `ekip_durumu` çıktısında “AI Studio” görünür.
+
+Gizlilik: ücretsiz katmanda gönderdiğin içerik Google tarafından ürün geliştirmek için kullanılabilir. Lider bu işçiye gizli kod ya da kişisel veri göndermez; sen de hassas işler için kullanma.
+
 Abonelik bitince ya da yenisi gelince bir şey yapmana gerek yok. Lider her oturumda kimin kurulu olduğuna, hangi modellerin açık olduğuna ve limitlere kendisi bakar. Bir model limite takılırsa bir süre dinlendirir ve işi başka modele verir.
 
 ## Kullanım

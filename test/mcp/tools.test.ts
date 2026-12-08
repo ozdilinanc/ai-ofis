@@ -13,11 +13,11 @@ import { WORKER_SUFFIX } from "../../src/workers/protocol.js";
 import type { RunRequest, RunResult, WorkerAdapter } from "../../src/workers/types.js";
 
 type Beh = (req: RunRequest, kind: "run" | "resume", extra?: { sessionId: string; answer: string }) => Partial<RunResult> | Promise<Partial<RunResult>>;
-function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean; models?: string[] } = {}) {
+function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean; models?: string[]; textOnly?: boolean; note?: string } = {}) {
   const calls: { kind: string; req: RunRequest; sessionId?: string; answer?: string }[] = [];
   const a: WorkerAdapter & { calls: typeof calls } = {
     id, calls,
-    async detect() { return { id, available: opts.available ?? true, models: opts.models ?? [], canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
+    async detect() { return { id, available: opts.available ?? true, models: opts.models ?? [], textOnly: opts.textOnly, note: opts.note, canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
     async run(req) { calls.push({ kind: "run", req }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "run")) }; },
     async resume(sessionId, answer, req) { calls.push({ kind: "resume", req, sessionId, answer }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "resume", { sessionId, answer })) }; },
   };
@@ -147,6 +147,37 @@ describe("leader tools", () => {
     expect(p).toContain("okuyabilirsin");
     expect(p).toContain("değiştirme");
     expect(p).not.toContain("komut çalıştırma");
+  });
+
+  it("gorsel_uret hands the target path to the worker as outputPath", async () => {
+    const codex = fake("codex", () => ({ text: "kaydettim", files: ["assets/robot.png"] }));
+    const { call } = await connect([codex]);
+    await call("gorsel_uret", { aciklama: "sevimli robot", hedef_yol: "assets/robot.png" });
+    expect(codex.calls[0].req.outputPath).toBe("assets/robot.png");
+  });
+
+  it("asking the text-only API worker for file work explains why not", async () => {
+    const api = fake("aistudio", () => ({ text: "x" }), { models: ["g"], textOnly: true });
+    const { call } = await connect([api]);
+    const r = await call("gorev_ver", { gorev: "kodu düzelt", gorev_turu: "code", isci: "aistudio" });
+    expect(r.durum).toBe("isci_yok");
+    expect(r.hata).toContain("dosya");
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("toplanti leaves the text-only API worker out unless the leader names it", async () => {
+    const w1 = fake("w1", () => ({ text: "a" })), w2 = fake("w2", () => ({ text: "b" }));
+    const api = fake("aistudio", () => ({ text: "c" }), { models: ["g"], textOnly: true });
+    const { call } = await connect([w1, w2, api]);
+    expect((await call("toplanti", { soru: "README yeterli mi?" })).katilimcilar).not.toContain("aistudio:g");
+    expect((await call("toplanti", { soru: "Genel bir soru", katilimcilar: ["w1", "aistudio"] })).katilimcilar).toContain("aistudio:g");
+  });
+
+  it("ekip_durumu passes on a worker's note and marks text-only workers", async () => {
+    const api = fake("aistudio", () => ({}), { models: ["g"], textOnly: true, note: "gizli kod gönderme" });
+    const { call } = await connect([api]);
+    const r = await call("ekip_durumu");
+    expect(r.isciler[0]).toMatchObject({ anahtar: "aistudio:g", sadece_metin: true, not: "gizli kod gönderme" });
   });
 
   it("toplanti: max 3 participants, 2 rounds, round 2 sees others", async () => {

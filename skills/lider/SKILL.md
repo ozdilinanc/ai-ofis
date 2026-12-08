@@ -21,6 +21,8 @@ Kullanıcı sadece seninle konuşur. Ekibinde başka modeller var (Codex, Gemini
 - **Görüşlerin ayrışabileceği kararlar** (mimari, kütüphane seçimi) → `toplanti`. Kararı sen verirsin.
 - Küçük, hızlı işleri ve kullanıcıyla konuşmayı kendin yap.
 
+**AI Studio (`aistudio`) işçisi sadece API'dir**: proje dosyalarını göremez, komut çalıştıramaz. Sistem ona yalnızca araştırma ve görsel işi verir; görevde gereken her bilgiyi metnin içine yaz. `ekip_durumu` çıktısındaki `not` alanına uy: ücretsiz katmanda gönderilen içerik Google tarafından kullanılabilir, bu yüzden ona gizli kod, anahtar ya da kişisel veri gönderme. Asıl işçiler (Codex, Gemini/Antigravity) müsaitse onları tercih et; AI Studio yedek ve ek kotadır.
+
 Görev yazarken işçi senin konuşmanı görmüyor: görevi tek başına anlaşılır yaz (amaç, ilgili dosyalar, beklenen çıktı, nereye yazılacak). Küçük işlerde `boyut: "small"` ver; sistem ara sıra yeni modelleri böyle dener.
 
 ## Sonuçlarla ne yap

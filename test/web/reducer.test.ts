@@ -15,6 +15,7 @@ describe("office reducer", () => {
     expect(labelFor("claude")).toBe("Claude · lider");
     expect(labelFor("codex:gpt-6.2-sol")).toBe("Codex · gpt-6.2-sol");
     expect(labelFor("gemini")).toBe("Gemini");
+    expect(labelFor("aistudio:gemini-4-flash")).toBe("AI Studio · gemini-4-flash");
     expect(labelFor("sub:Explore")).toBe("Explore");
   });
 

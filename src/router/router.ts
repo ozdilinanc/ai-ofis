@@ -5,7 +5,8 @@ import { isCooling } from "./limits.js";
 export interface Choice { worker: string; model?: string; key: string; reason: string }
 
 const PRIOR: Partial<Record<TaskType, Record<string, number>>> = {
-  image: { codex: 4.5, gemini: 3.5 },
+  image: { codex: 4.5, gemini: 3.5, aistudio: 3.0 },
+  research: { aistudio: 3.0 },
   long_read: { gemini: 4.3, codex: 3.5 },
   code: { codex: 4.0, gemini: 3.8 },
   review: { codex: 4.0, gemini: 3.8 },
@@ -13,6 +14,9 @@ const PRIOR: Partial<Record<TaskType, Record<string, number>>> = {
 const PRIOR_WEIGHT = 2;
 const EXPLORE_RATE = 0.12;
 const MODELS_PER_WORKER = 3;
+
+/** Work an API-only worker (no file access) can do from the task text alone. */
+export const TEXT_ONLY_TYPES: ReadonlySet<TaskType> = new Set<TaskType>(["research", "image"]);
 
 export const keyOf = (worker: string, model?: string) => (model ? `${worker}:${model}` : worker);
 
@@ -26,7 +30,7 @@ export function choose(
   const todayCalls = state.daily.date === localDate(now) ? state.daily.calls : {};
 
   const cands = infos
-    .filter(i => i.available && (type !== "image" || i.canGenerateImages))
+    .filter(i => i.available && (type !== "image" || i.canGenerateImages) && (!i.textOnly || TEXT_ONLY_TYPES.has(type)))
     .flatMap(i => (i.models.length ? i.models.slice(0, MODELS_PER_WORKER) : [undefined]).map(m => ({ worker: i.id, model: m, key: keyOf(i.id, m) })))
     .filter(c => !exclude.has(c.key) && !isCooling(state, c.key, now));
 

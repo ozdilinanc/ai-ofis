@@ -12,6 +12,19 @@ const fresh = (): OfisState => { const s = loadState(); s.daily.date = "2026-12-
 beforeEach(() => { freshHome(); });
 
 describe("choose", () => {
+  it("a text-only API worker never gets file work, but can take research and images", () => {
+    const api: WorkerInfo = { id: "aistudio", available: true, models: ["gemini-4-flash"], canGenerateImages: true, textOnly: true };
+    for (const t of ["code", "review", "long_read", "writing", "other"] as const) expect(choose(t, [api], fresh(), { size: "normal", now })).toBeNull();
+    expect(choose("research", [api], fresh(), { size: "normal", now })).toMatchObject({ worker: "aistudio" });
+    expect(choose("image", [api], fresh(), { size: "normal", now })).toMatchObject({ worker: "aistudio" });
+  });
+
+  it("the paid subscription workers beat the free API on priors", () => {
+    const api: WorkerInfo = { id: "aistudio", available: true, models: ["gemini-4-flash"], canGenerateImages: true, textOnly: true };
+    expect(choose("research", [api, gemini], fresh(), { size: "normal", now })).toMatchObject({ worker: "gemini" });
+    expect(choose("image", [api, codex], fresh(), { size: "normal", now })).toMatchObject({ worker: "codex" });
+  });
+
   it("fresh state: image → codex", () => {
     const c = choose("image", [codex, gemini], fresh(), { size: "normal", now });
     expect(c).toMatchObject({ worker: "codex", model: "gpt-6.2-sol", key: "codex:gpt-6.2-sol" });

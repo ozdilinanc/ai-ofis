@@ -19,5 +19,7 @@ describe("desk layout", () => {
     expect(appearanceFor("sub:Explore")).toMatchObject({ accessory: "cap", scale: 0.72 });
     expect(appearanceFor("codex:a").color).not.toBe(appearanceFor("codex:b").color);
     expect(appearanceFor("yeni-isci").accessory).toBe("cap");
+    expect(appearanceFor("aistudio:g")).toMatchObject({ accessory: "beret" });
+    expect(appearanceFor("aistudio:g").color).not.toBe(appearanceFor("gemini:g").color);
   });
 });

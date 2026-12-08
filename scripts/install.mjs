@@ -48,6 +48,7 @@ const { detectAll } = await import(pathToFileURL(path.join(root, "dist/workers/r
 const help = {
   codex: { install: "npm i -g @openai/codex", login: "codex login", plan: "ChatGPT aboneliği" },
   gemini: { install: "PowerShell: irm https://antigravity.google/cli/install.ps1 | iex   (macOS/Linux: antigravity.google/cli)", login: "agy   (açılınca Google OAuth seç, Google hesabınla gir)", plan: "Google hesabı / Google AI aboneliği (Antigravity)" },
+  aistudio: { install: "isteğe bağlı: https://aistudio.google.com/apikey adresinden anahtar al", login: "anahtarı GEMINI_API_KEY ortam değişkenine ya da ~/.ai-ofis/gemini-api-key dosyasına koy", plan: "ücretsiz AI Studio API anahtarı (sadece araştırma ve görsel)" },
 };
 const infos = await detectAll();
 for (const w of infos) {

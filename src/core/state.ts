@@ -26,7 +26,7 @@ function defaults(): OfisState {
   return {
     stats: {}, cooldownUntil: {}, cooldownCount: {}, tasks: {},
     daily: { date: localDate(), calls: {} },
-    limits: { dailyCalls: { codex: 40, gemini: 100 } },
+    limits: { dailyCalls: { codex: 40, gemini: 100, aistudio: 50 } },
   };
 }
 

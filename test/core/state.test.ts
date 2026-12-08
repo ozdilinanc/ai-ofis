@@ -12,7 +12,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe("state store", () => {
   it("has default limits on a fresh home", () => {
     const s = loadState();
-    expect(s.limits.dailyCalls).toEqual({ codex: 40, gemini: 100 });
+    expect(s.limits.dailyCalls).toEqual({ codex: 40, gemini: 100, aistudio: 50 });
     expect(s.stats).toEqual({});
     expect(s.tasks).toEqual({});
     expect(s.cooldownCount).toEqual({});

@@ -3,7 +3,7 @@ import { createCheckpoint, sealCheckpoint } from "../core/checkpoint.js";
 import { countCall, loadState, recordRun, updateState, type TaskType } from "../core/state.js";
 import { applyError } from "../router/limits.js";
 import { clearDetectCache } from "../workers/registry.js";
-import { choose, keyOf, type Choice } from "../router/router.js";
+import { choose, keyOf, TEXT_ONLY_TYPES, type Choice } from "../router/router.js";
 import type { RunResult } from "../workers/types.js";
 import { clip, type ToolContext } from "./context.js";
 
@@ -12,7 +12,7 @@ const SUMMARY_MAX = 1500;
 
 export interface TaskInput {
   prompt: string; title: string; type: TaskType; size?: "small" | "normal";
-  worker?: string; model?: string; parent?: string; approved?: boolean;
+  worker?: string; model?: string; parent?: string; approved?: boolean; outputPath?: string;
 }
 
 export type TaskOutcome =
@@ -65,6 +65,8 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     if (t.worker && attempt === 0) {
       const info = infos.find(i => i.id === t.worker);
       if (!info?.available) return { durum: "isci_yok", hata: `${t.worker} kullanılamıyor: ${info?.reason ?? "tanınmıyor"}` };
+      if (info.textOnly && !TEXT_ONLY_TYPES.has(t.type))
+        return { durum: "isci_yok", hata: `${t.worker} sadece API: proje dosyalarını göremez ve değiştiremez; ona yalnızca araştırma ve görsel işi verilebilir` };
       choice = t.model
         ? { worker: t.worker, model: t.model, key: keyOf(t.worker, t.model), reason: "lider özellikle istedi" }
         : choose(t.type, [info], loadState(), { size: t.size ?? "normal", rng: ctx.rng, now: ctx.now() });
@@ -83,7 +85,7 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     ctx.emit({ kind: "task_assigned", from: "claude", to: c.key, taskId: id, text: clip(t.title, 200), meta: { reason: c.reason, type: t.type, checkpoint: ck.ok } });
     ctx.busy.add(c.key);
     let r: RunResult;
-    try { r = await adapter.run({ prompt: t.prompt, cwd: ctx.cwd, model: c.model }); }
+    try { r = await adapter.run({ prompt: t.prompt, cwd: ctx.cwd, model: c.model, outputPath: t.outputPath }); }
     finally { ctx.busy.delete(c.key); }
     if (ck.ok) await sealCheckpoint(ctx.cwd, id).catch(() => {});
     const out = settle(ctx, id, c, t.type, r, ck.ok);
