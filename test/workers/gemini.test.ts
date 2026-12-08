@@ -33,9 +33,16 @@ describe("gemini adapter", () => {
     expect(i.reason).toContain("gemini");
   });
 
-  it("detect: logged in → available, configured model listed", async () => {
+  it("detect: logged in → available, models from --list-models (configured first, no auto)", async () => {
     const i = await adapter().detect();
-    expect(i).toMatchObject({ id: "gemini", available: true, models: ["gemini-3-flash"] });
+    expect(i).toMatchObject({ id: "gemini", available: true, models: ["gemini-3-flash", "gemini-2.5-pro", "gemini-3.5-flash"] });
+  });
+
+  it("run: passes --skip-trust so headless runs work in new folders", async () => {
+    const af = join(dir, "args.json");
+    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_ARGS_FILE: af });
+    await adapter().run({ prompt: "x", cwd: dir });
+    expect(JSON.parse(readFileSync(af, "utf8"))).toContain("--skip-trust");
   });
 
   it("run: prompt via stdin with suffix, yolo approval, parses session + response", async () => {

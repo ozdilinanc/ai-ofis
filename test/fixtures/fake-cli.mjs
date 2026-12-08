@@ -8,6 +8,10 @@ if (process.env.FAKE_ARGS_FILE) writeFileSync(process.env.FAKE_ARGS_FILE, JSON.s
 
 if (args[0] === "--version") { console.log(flavor === "codex" ? "codex-cli 9.9.9" : "1.2.3"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") { console.log(process.env.FAKE_LOGGED_OUT ? "Not logged in" : "Logged in using ChatGPT"); process.exit(0); }
+if (args[0] === "--list-models") {
+  console.log(["Available Gemini Models:", "", "auto (Auto)", "  Description: x", "", "gemini-2.5-pro (gemini-2.5-pro)", "  Context limit: 1", "", "gemini-3.5-flash (gemini-3.5-flash)", "  Context limit: 1", ""].join("\n"));
+  process.exit(0);
+}
 if (args[0] === "features") { console.log("image_generation                         stable             " + (process.env.FAKE_NO_IMAGE ? "false" : "true")); process.exit(0); }
 
 let input = "";

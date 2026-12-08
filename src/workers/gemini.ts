@@ -44,7 +44,7 @@ export function makeGeminiAdapter(opts: AdapterOptions & { geminiHome?: string }
 
   async function exec(extra: string[], stdin: string, req: RunRequest): Promise<RunResult> {
     const t0 = Date.now();
-    const args = ["-p", P_TEXT, "--output-format", "stream-json", "--approval-mode", "yolo", ...(req.model ? ["-m", req.model] : []), ...extra];
+    const args = ["-p", P_TEXT, "--output-format", "stream-json", "--approval-mode", "yolo", "--skip-trust", ...(req.model ? ["-m", req.model] : []), ...extra];
     return toResult(await call(args, req.cwd, stdin, req.timeoutMs ?? DEFAULT_TIMEOUT), req.cwd, t0);
   }
 
@@ -57,10 +57,13 @@ export function makeGeminiAdapter(opts: AdapterOptions & { geminiHome?: string }
       if (!loggedIn()) return none("giriş yapılmamış (terminalde gemini çalıştırıp Google ile giriş yap)");
       const s = settings();
       const configured = s?.model?.name ?? s?.model;
-      const ext = await call(["extensions", "list"], process.cwd());
+      const [ext, list] = await Promise.all([call(["--list-extensions"], process.cwd()), call(["--list-models"], process.cwd())]);
+      // "gemini-2.5-pro (gemini-2.5-pro)" lines; "auto" is the CLI's own router, not a model.
+      const listed = [...list.stdout.matchAll(/^([\w.-]+) \(/gm)].map(m => m[1]).filter(m => m !== "auto");
+      const models = [...new Set([...(typeof configured === "string" && configured !== "auto" ? [configured] : []), ...listed])];
       return {
         id: "gemini", available: true,
-        models: typeof configured === "string" ? [configured] : [],
+        models,
         canGenerateImages: /nanobanana|image/i.test(ext.stdout),
       };
     },
