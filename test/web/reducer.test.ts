@@ -68,6 +68,20 @@ describe("office reducer", () => {
     expect(s.agents.gemini.status).toBe("idle");
   });
 
+  it("roster removes workers that left the team and keeps the leader", () => {
+    let s = reduce(initialState(), ev({ kind: "worker_status", from: "gemini:old-pro", text: "müsait", meta: { available: true } }), T);
+    s = reduce(s, ev({ kind: "worker_status", from: "gemini:new-carbon", text: "müsait", meta: { available: true } }), T);
+    s = reduce(s, ev({ kind: "worker_status", from: "claude", meta: { roster: ["gemini:new-carbon"] } }), T);
+    expect(Object.keys(s.agents).sort()).toEqual(["claude", "gemini:new-carbon"]);
+  });
+
+  it("'müsait' clears a stuck working status and marks its unfinished task", () => {
+    let s = reduce(initialState(), ev({ kind: "task_assigned", from: "claude", to: "codex:a", taskId: "t1", text: "iş" }), T);
+    s = reduce(s, ev({ kind: "worker_status", from: "codex:a", text: "müsait", meta: { available: true } }), T);
+    expect(s.agents["codex:a"].status).toBe("idle");
+    expect(s.tasks.t1.status).toBe("yarım kaldı");
+  });
+
   it("skill_use → counted and active", () => {
     let s = reduce(initialState(), ev({ kind: "skill_use", from: "claude", text: "graphify" }), T);
     s = reduce(s, ev({ kind: "skill_use", from: "claude", text: "graphify" }), T);

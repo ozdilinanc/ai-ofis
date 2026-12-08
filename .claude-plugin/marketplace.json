@@ -1,0 +1,11 @@
+{
+  "name": "ai-ofis",
+  "owner": { "name": "AI Ofis" },
+  "plugins": [
+    {
+      "name": "ai-ofis",
+      "source": "./",
+      "description": "Claude lider, Codex ve Gemini işçi: çok modelli ekip ve tatlı 3D ofis."
+    }
+  ]
+}

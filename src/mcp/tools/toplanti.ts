@@ -5,7 +5,7 @@ import { choose } from "../../router/router.js";
 import { clip, reply, type ToolContext } from "../context.js";
 
 const MAX_PEOPLE = 3, MAX_ROUNDS = 2;
-const READ_ONLY = "Bu bir toplantı: sadece görüşünü yaz, hiçbir dosyayı değiştirme, komut çalıştırma.";
+const READ_ONLY = "Bu bir toplantı: projedeki dosyaları okuyabilirsin (okumak için komut da çalıştırabilirsin), ama hiçbir dosyayı değiştirme, oluşturma ya da silme. Sadece görüşünü yaz.";
 
 export function registerToplanti(server: McpServer, ctx: ToolContext) {
   server.registerTool("toplanti", {

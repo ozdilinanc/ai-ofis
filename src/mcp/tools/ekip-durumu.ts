@@ -23,6 +23,7 @@ export function registerEkipDurumu(server: McpServer, ctx: ToolContext) {
       ctx.emit({ kind: "worker_status", from: key, text: durum, meta: { available: i.available, images: i.canGenerateImages, until: s.cooldownUntil[key] } });
       return { anahtar: key, isci: i.id, model: m ?? null, durum, gorsel: i.canGenerateImages, gunluk: `${calls[i.id] ?? 0}/${s.limits.dailyCalls[i.id] ?? "?"}`, iyi_oldugu: best };
     }));
+    ctx.emit({ kind: "worker_status", from: "claude", text: "ekip", meta: { roster: rows.map(r => r.anahtar) } });
     const text = rows.map(r => `• ${r.anahtar}: ${r.durum}, bugün ${r.gunluk}`).join("\n") || "Hiç işçi yok.";
     return reply(text, { isciler: rows });
   });

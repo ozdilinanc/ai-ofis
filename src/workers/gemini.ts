@@ -1,50 +1,66 @@
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { runProcess, type ProcessResult } from "./process.js";
 import { WORKER_SUFFIX, listNewFiles, parseFinal } from "./protocol.js";
 import { classifyError } from "./errors.js";
 import type { AdapterOptions, RunRequest, RunResult, WorkerAdapter, WorkerInfo } from "./types.js";
 
+// The Gemini worker runs through the Antigravity CLI (agy). Google stopped serving Gemini CLI
+// for personal accounts and subscriptions; agy uses the same Google sign-in as the Antigravity app.
 const DEFAULT_TIMEOUT = 600_000;
-// The real prompt arrives on stdin; Gemini CLI appends stdin to the -p text.
-const P_TEXT = "Görev aşağıda.";
+const INSTALL_HINT = "agy kurulu değil (antigravity.google/cli adresindeki kurulumla kur, sonra terminalde agy yazıp giriş yap)";
+const EFFORT_ORDER = ["medium", "high", "low", "xhigh"];
 
-export function makeGeminiAdapter(opts: AdapterOptions & { geminiHome?: string } = {}): WorkerAdapter {
-  const bin = opts.bin ?? "gemini";
+/** agy's installer does not put it on PATH; fall back to its default folder. */
+function defaultBin(): string {
+  const local = process.env.LOCALAPPDATA;
+  const exe = local ? join(local, "agy", "bin", "agy.exe") : "";
+  return exe && existsSync(exe) ? exe : "agy";
+}
+
+/** One model per Gemini family, at the most balanced effort the account offers. */
+export function pickModels(ids: string[]): string[] {
+  const families = new Map<string, string[]>();
+  for (const id of ids) {
+    const m = /^(gemini-\d[\w.]*-[a-z]+)-(low|medium|high|xhigh)$/.exec(id);
+    if (!m) continue;
+    families.set(m[1], [...(families.get(m[1]) ?? []), m[2]]);
+  }
+  return [...families].map(([fam, efforts]) => `${fam}-${EFFORT_ORDER.find(e => efforts.includes(e))}`);
+}
+
+export function makeGeminiAdapter(opts: AdapterOptions = {}): WorkerAdapter {
+  const bin = opts.bin ?? defaultBin();
   const pre = opts.binArgs ?? [];
-  const home = () => opts.geminiHome ?? join(homedir(), ".gemini");
   const call = (args: string[], cwd: string, stdin = "", timeoutMs = 30_000) =>
     runProcess(bin, [...pre, ...args], { cwd, stdin, timeoutMs });
 
-  function settings(): any {
-    try { return JSON.parse(readFileSync(join(home(), "settings.json"), "utf8")); } catch { return {}; }
-  }
-  const loggedIn = () =>
-    existsSync(join(home(), "oauth_creds.json")) || existsSync(join(home(), "google_accounts.json")) ||
-    !!settings()?.security?.auth?.selectedType || !!settings()?.selectedAuthType;
-
   function toResult(p: ProcessResult, cwd: string, t0: number): RunResult {
     const base = { files: listNewFiles(cwd, t0), durationMs: p.durationMs };
-    if (p.spawnError === "ENOENT") return { ok: false, text: "", ...base, error: { kind: "not_installed", message: "gemini kurulu değil" } };
+    if (p.spawnError === "ENOENT") return { ok: false, text: "", ...base, error: { kind: "not_installed", message: INSTALL_HINT } };
     if (p.timedOut) return { ok: false, text: "", ...base, error: { kind: "timeout", message: "zaman aşımı" } };
-    let sessionId: string | undefined, text = "", failure = "";
+    let sessionId: string | undefined, text = "", failure = "", done = false;
     for (const line of p.stdout.split("\n")) {
       let e: any; try { e = JSON.parse(line); } catch { continue; }
-      if (e.session_id) sessionId = e.session_id;
-      if (typeof e.response === "string") text = e.response;                       // json format
-      if (e.type === "message" && e.role === "assistant") text += e.content ?? "";  // stream-json
-      if (e.error) failure = typeof e.error === "string" ? e.error : (e.error.message ?? JSON.stringify(e.error));
-      if (e.type === "result" && e.status && e.status !== "success") failure ||= JSON.stringify(e);
+      if (e.conversation_id) sessionId = e.conversation_id;
+      if (e.event === "result" && e.result) {
+        done = true;
+        if (e.result.conversation_id) sessionId = e.result.conversation_id;
+        if (e.result.status === "SUCCESS") text = e.result.response ?? "";
+        else failure = e.result.error || `agy durumu: ${e.result.status}`;
+      }
     }
-    if (p.code !== 0 || failure)
+    if (failure || p.code !== 0 || !done)
       return { ok: false, sessionId, text: "", ...base, error: classifyError([failure, p.stderr].filter(Boolean).join("\n") || `exit ${p.code}`) };
     return { ok: true, sessionId, ...parseFinal(text), ...base };
   }
 
-  async function exec(extra: string[], stdin: string, req: RunRequest): Promise<RunResult> {
+  async function exec(extra: string[], message: string, req: RunRequest): Promise<RunResult> {
     const t0 = Date.now();
-    const args = ["-p", P_TEXT, "--output-format", "stream-json", "--approval-mode", "yolo", "--skip-trust", ...(req.model ? ["-m", req.model] : []), ...extra];
+    // The prompt goes in as a stream-json message on stdin: no command-line length limit, no quoting issues.
+    const stdin = JSON.stringify({ event: "user", message: { role: "user", content: message } }) + "\n";
+    const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions",
+      ...(req.model ? ["--model", req.model] : []), ...extra, "-p", ""];
     return toResult(await call(args, req.cwd, stdin, req.timeoutMs ?? DEFAULT_TIMEOUT), req.cwd, t0);
   }
 
@@ -53,22 +69,21 @@ export function makeGeminiAdapter(opts: AdapterOptions & { geminiHome?: string }
     async detect(): Promise<WorkerInfo> {
       const none = (reason: string): WorkerInfo => ({ id: "gemini", available: false, reason, models: [], canGenerateImages: false });
       const v = await call(["--version"], process.cwd());
-      if (v.spawnError || v.code !== 0) return none("gemini kurulu değil (npm i -g @google/gemini-cli)");
-      if (!loggedIn()) return none("giriş yapılmamış (terminalde gemini çalıştırıp Google ile giriş yap)");
-      const s = settings();
-      const configured = s?.model?.name ?? s?.model;
-      const [ext, list] = await Promise.all([call(["--list-extensions"], process.cwd()), call(["--list-models"], process.cwd())]);
-      // "gemini-2.5-pro (gemini-2.5-pro)" lines; "auto" is the CLI's own router, not a model.
-      const listed = [...list.stdout.matchAll(/^([\w.-]+) \(/gm)].map(m => m[1]).filter(m => m !== "auto");
-      const models = [...new Set([...(typeof configured === "string" && configured !== "auto" ? [configured] : []), ...listed])];
-      return {
-        id: "gemini", available: true,
-        models,
-        canGenerateImages: /nanobanana|image/i.test(ext.stdout),
-      };
+      if (v.spawnError || v.code !== 0) return none(INSTALL_HINT);
+      const [list, usage] = await Promise.all([call(["models"], process.cwd()), call(["usage"], process.cwd())]);
+      if (/sign in/i.test(list.stdout + list.stderr)) return none("giriş yapılmamış (terminalde agy yazıp Google ile giriş yap)");
+      // "Gemini Models<TAB>Five Hour Limit Remaining<TAB>0%<TAB>2026-12-08T23:40:26Z"
+      const empty = usage.stdout.split("\n").map(l => l.trim().split("\t"))
+        .filter(c => /^gemini/i.test(c[0] ?? "") && c[2] === "0%").map(c => c[3]).sort();
+      if (empty.length) return none(`Gemini kotası doldu, ${empty[0]} zamanında yenilenir`);
+      const ids = list.stdout.split("\n").map(l => l.trim().split("\t")[0]).filter(Boolean);
+      const models = pickModels(ids);
+      if (!models.length) return none("hesapta kullanılabilir Gemini modeli görünmüyor");
+      // agy has a built-in generate_image tool (checked with a real run).
+      return { id: "gemini", available: true, models, canGenerateImages: true };
     },
     run(req) { return exec([], `${req.prompt}\n\n${WORKER_SUFFIX}`, req); },
-    resume(sessionId, answer, req) { return exec(["-r", sessionId], `${answer}\n\n${WORKER_SUFFIX}`, req); },
+    resume(sessionId, answer, req) { return exec(["--conversation", sessionId], `${answer}\n\n${WORKER_SUFFIX}`, req); },
   };
 }
 

@@ -57,3 +57,24 @@ Documented flags to verify: `gemini -p` (non-interactive; prompt via stdin also 
 - `resume` for Codex runs with `cwd` set to the task cwd (no `-C`).
 - Codex `detect()` reads models from `models_cache.json` instead of a CLI call.
 - File detection relies on `listNewFiles` (there is no image event).
+
+## Gemini → Antigravity CLI (agy), 2026-12-08
+
+Gemini CLI 0.72.1 with a personal Google login now fails with:
+`This client is no longer supported for Gemini Code Assist for individuals. ... migrate to the Antigravity suite`.
+Google stopped serving Gemini CLI for personal and Google AI Pro/Ultra accounts on 2026-06-18. The Gemini worker now runs on the Antigravity CLI (`agy` 1.5.26).
+
+Verified against the real CLI:
+
+| What | Result |
+|---|---|
+| Install (Windows) | `irm https://antigravity.google/cli/install.ps1 \| iex` puts `agy.exe` in `%LOCALAPPDATA%\agy\bin`; it is **not** added to PATH. Installing from inside the Claude app's sandbox lands in the app's virtualized `Packages\Claude_*\LocalCache`, invisible to the user's terminal. |
+| Sign-in | Shares the Antigravity desktop app's Google login. Signed out: `agy models` prints `Please sign in ...`. |
+| Models | `agy models` → `id<TAB>name` lines: `gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}`, `gemini-pro-orchestrator*`, and Claude models (separate quota). |
+| Quota | `agy usage` → `Gemini Models<TAB>Five Hour Limit Remaining<TAB>100%<TAB><reset ISO time>` and a weekly line. |
+| Headless | `-p ""` plus `--input-format stream-json`; stdin is one line `{"event":"user","message":{"role":"user","content":"..."}}`. Plain stdin text is ignored. |
+| Output | `--output-format stream-json`: `{"event":"init","conversation_id":...}`, `step_update` deltas, then `{"event":"result","result":{"status":"SUCCESS"\|"ERROR","response":...,"error":...}}`. |
+| Auto-approve | `--dangerously-skip-permissions` (permission_mode `always-proceed`). |
+| Resume | `--conversation <conversation_id>` remembered context (asked a secret word, got it back). |
+| Images | Built-in `generate_image` tool: a 1024² PNG saved to the asked path in 45 s. |
+| Bad model | `status: ERROR`, `invalid model selection ... is not recognized as a known model`. |

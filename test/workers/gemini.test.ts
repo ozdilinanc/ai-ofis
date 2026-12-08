@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeGeminiAdapter } from "../../src/workers/gemini.js";
@@ -7,60 +7,55 @@ import { detectAll, clearDetectCache } from "../../src/workers/registry.js";
 import { makeCodexAdapter } from "../../src/workers/codex.js";
 import { WORKER_SUFFIX } from "../../src/workers/protocol.js";
 
-const FAKE = join(__dirname, "../fixtures/fake-cli.mjs");
-let dir: string, gHome: string;
+// The Gemini worker runs through the Antigravity CLI (agy); Gemini CLI no longer serves personal accounts.
+const FAKE = join(__dirname, "../fixtures/fake-agy.mjs");
+let dir: string;
 beforeEach(() => {
   for (const k of Object.keys(process.env)) if (k.startsWith("FAKE_")) delete process.env[k];
-  process.env.FAKE_FLAVOR = "gemini";
-  dir = mkdtempSync(join(tmpdir(), "gem-ad-"));
-  gHome = join(dir, ".gemini"); mkdirSync(gHome);
-  writeFileSync(join(gHome, "oauth_creds.json"), "{}");
-  writeFileSync(join(gHome, "settings.json"), JSON.stringify({ model: { name: "gemini-3-flash" } }));
+  dir = mkdtempSync(join(tmpdir(), "agy-ad-"));
 });
-const adapter = (o: object = {}) => makeGeminiAdapter({ bin: process.execPath, binArgs: [FAKE], geminiHome: gHome, ...o });
+const adapter = (o: object = {}) => makeGeminiAdapter({ bin: process.execPath, binArgs: [FAKE], ...o });
 
-describe("gemini adapter", () => {
-  it("detect: missing binary → unavailable", async () => {
-    const i = await makeGeminiAdapter({ bin: "kesinlikle-olmayan-cli-xyz", geminiHome: gHome }).detect();
+describe("gemini adapter (agy)", () => {
+  it("detect: missing binary → unavailable with the install hint", async () => {
+    const i = await makeGeminiAdapter({ bin: "kesinlikle-olmayan-cli-xyz" }).detect();
     expect(i.available).toBe(false);
     expect(i.reason).toContain("kurulu değil");
+    expect(i.reason).toContain("antigravity");
   });
 
-  it("detect: no Google login → unavailable with hint", async () => {
-    const empty = join(dir, "empty"); mkdirSync(empty);
-    const i = await adapter({ geminiHome: empty }).detect();
-    expect(i.available).toBe(false);
-    expect(i.reason).toContain("gemini");
-  });
-
-  it("detect: logged in → available, models from --list-models (configured first, no auto)", async () => {
+  it("detect: not signed in → unavailable, tells the user to run agy", async () => {
+    process.env.FAKE_LOGGED_OUT = "1";
     const i = await adapter().detect();
-    expect(i).toMatchObject({ id: "gemini", available: true, models: ["gemini-3-flash", "gemini-2.5-pro", "gemini-3.5-flash"] });
+    expect(i.available).toBe(false);
+    expect(i.reason).toContain("agy");
   });
 
-  it("run: passes --skip-trust so headless runs work in new folders", async () => {
-    const af = join(dir, "args.json");
-    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_ARGS_FILE: af });
-    await adapter().run({ prompt: "x", cwd: dir });
-    expect(JSON.parse(readFileSync(af, "utf8"))).toContain("--skip-trust");
+  it("detect: one Gemini model per family (medium preferred), no orchestrator or Claude, can draw", async () => {
+    const i = await adapter().detect();
+    expect(i).toMatchObject({
+      id: "gemini", available: true, canGenerateImages: true,
+      models: ["gemini-4-neon-medium", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"],
+    });
   });
 
-  it("run: prompt via stdin with suffix, yolo approval, parses session + response", async () => {
+  it("detect: Gemini quota used up → unavailable until the reset time", async () => {
+    process.env.FAKE_QUOTA_EMPTY = "1";
+    const i = await adapter().detect();
+    expect(i.available).toBe(false);
+    expect(i.reason).toContain("kota");
+    expect(i.reason).toContain("2026-12-08T23:40:26Z");
+  });
+
+  it("run: prompt + suffix as one stream-json user message on stdin, auto-approve, model flag", async () => {
     const sf = join(dir, "in.txt"), af = join(dir, "args.json");
-    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_STDIN_FILE: sf, FAKE_ARGS_FILE: af, FAKE_SESSION: "g-1" });
-    const r = await adapter().run({ prompt: "Belgeleri özetle", cwd: dir, model: "gemini-3-pro" });
-    expect(r).toMatchObject({ ok: true, sessionId: "g-1" });
+    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_STDIN_FILE: sf, FAKE_ARGS_FILE: af, FAKE_SESSION: "c-1" });
+    const r = await adapter().run({ prompt: "Belgeleri özetle", cwd: dir, model: "gemini-4-carbon-medium" });
+    expect(r).toMatchObject({ ok: true, sessionId: "c-1" });
     expect(r.text).toContain("tamam: Belgeleri özetle");
-    expect(readFileSync(sf, "utf8")).toBe("Belgeleri özetle\n\n" + WORKER_SUFFIX);
+    expect(JSON.parse(readFileSync(sf, "utf8"))).toEqual({ event: "user", message: { role: "user", content: "Belgeleri özetle\n\n" + WORKER_SUFFIX } });
     const args = JSON.parse(readFileSync(af, "utf8"));
-    expect(args).toEqual(expect.arrayContaining(["-p", "--output-format", "stream-json", "--approval-mode", "yolo", "-m", "gemini-3-pro"]));
-  });
-
-  it("run: parses stream-json events (init/message/result)", async () => {
-    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_GEMINI_STREAM: "1", FAKE_SESSION: "g-2" });
-    const r = await adapter().run({ prompt: "selam", cwd: dir });
-    expect(r).toMatchObject({ ok: true, sessionId: "g-2" });
-    expect(r.text).toContain("tamam: selam");
+    expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--model", "gemini-4-carbon-medium", "-p"]));
   });
 
   it("run: question parsed", async () => {
@@ -69,10 +64,10 @@ describe("gemini adapter", () => {
   });
 
   it.each([
-    ["Quota exceeded for quota metric 'Gemini 3 Pro Requests'. RESOURCE_EXHAUSTED", "quota"],
+    ["RESOURCE_EXHAUSTED: quota exceeded for Gemini Models", "quota"],
     ["status 429 Too Many Requests", "rate_limit"],
-    ["Please set an Auth method / login required", "auth"],
-    ["ModelNotFoundError: Requested entity was not found. model gemini-9 not found", "bad_model"],
+    ["Please sign in to continue", "auth"],
+    ["invalid model selection (--model \"x\"): model x is not recognized as a known model", "bad_model"],
   ])("run: error %s → %s", async (msg, kind) => {
     process.env.FAKE_MODE = `fail:${msg}:1`;
     const r = await adapter().run({ prompt: "x", cwd: dir });
@@ -80,12 +75,12 @@ describe("gemini adapter", () => {
     expect(r.error!.kind).toBe(kind);
   });
 
-  it("resume: passes -r <id>", async () => {
-    const af = join(dir, "args.json");
-    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_ARGS_FILE: af });
-    await adapter().resume("g-9", "evet", { prompt: "", cwd: dir });
-    const args = JSON.parse(readFileSync(af, "utf8"));
-    expect(args).toEqual(expect.arrayContaining(["-r", "g-9"]));
+  it("resume: passes --conversation <id>", async () => {
+    const af = join(dir, "args.json"), sf = join(dir, "in.txt");
+    Object.assign(process.env, { FAKE_MODE: "ok", FAKE_ARGS_FILE: af, FAKE_STDIN_FILE: sf });
+    await adapter().resume("c-9", "evet", { prompt: "", cwd: dir });
+    expect(JSON.parse(readFileSync(af, "utf8"))).toEqual(expect.arrayContaining(["--conversation", "c-9"]));
+    expect(JSON.parse(readFileSync(sf, "utf8")).message.content).toBe("evet\n\n" + WORKER_SUFFIX);
   });
 });
 

@@ -123,6 +123,16 @@ describe("leader tools", () => {
     expect(codex.calls[0].req.prompt).toContain("assets/robot.png");
   });
 
+  it("toplanti lets participants read project files but not change them", async () => {
+    const ws = ["w1", "w2"].map(id => fake(id, () => ({ text: "görüş" })));
+    const { call } = await connect(ws);
+    await call("toplanti", { soru: "README yeterli mi?" });
+    const p = ws[0].calls[0].req.prompt;
+    expect(p).toContain("okuyabilirsin");
+    expect(p).toContain("değiştirme");
+    expect(p).not.toContain("komut çalıştırma");
+  });
+
   it("toplanti: max 3 participants, 2 rounds, round 2 sees others", async () => {
     const mk = (id: string) => fake(id, req => ({ text: `${id} der ki: ${req.prompt.includes("Diğerlerinin cevapları") ? "revize" : "ilk"}` }));
     const ws = ["w1", "w2", "w3", "w4"].map(mk);
@@ -162,7 +172,14 @@ describe("leader tools", () => {
     const { call } = await connect([fake("codex", () => ({})), fake("gemini", () => ({}), { available: false })]);
     const r = await call("ekip_durumu");
     expect(r.isciler.map((i: any) => [i.anahtar, i.durum])).toEqual([["codex", "müsait"], ["gemini", "yok: yok"]]);
-    expect(kinds()).toEqual(["worker_status", "worker_status"]);
+    expect(kinds()).toEqual(["worker_status", "worker_status", "worker_status"]);
+  });
+
+  it("ekip_durumu ends with a roster event listing every current worker key", async () => {
+    const { call } = await connect([fake("codex", () => ({}), { models: ["c-1", "c-2"] }), fake("gemini", () => ({}), { available: false })]);
+    await call("ekip_durumu");
+    const last = readEvents().at(-1)!;
+    expect(last).toMatchObject({ kind: "worker_status", from: "claude", meta: { roster: ["codex:c-1", "codex:c-2", "gemini"] } });
   });
 
   it("long summaries are truncated to 1500 chars", async () => {

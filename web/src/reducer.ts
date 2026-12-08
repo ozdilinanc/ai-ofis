@@ -70,10 +70,21 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
       break;
     }
     case "worker_status": {
+      // The leader's roster: workers or models that left the team (ended subscription, retired model) leave the office.
+      if (Array.isArray(e.meta?.roster)) {
+        const keep = new Set(e.meta.roster as string[]);
+        for (const id of Object.keys(s.agents)) if (id !== "claude" && !keep.has(id)) delete s.agents[id];
+        break;
+      }
       const a = agent(e.from); if (!a) break;
       a.note = e.text;
       if (e.meta?.available === false) a.status = "absent";
       else if (/^dinleniyor/.test(e.text ?? "")) { a.status = "resting"; a.restUntil = (e.meta?.until as string) ?? a.restUntil; }
+      else if (e.text === "müsait" && a.status === "working") {
+        // The server says it is not running anything: a task left over from a crashed or closed session.
+        a.status = "idle";
+        for (const t of Object.values(s.tasks)) if (t.to === a.id && t.status === "çalışıyor") t.status = "yarım kaldı";
+      }
       else if (a.status === "absent" || a.status === "resting") a.status = "idle";
       break;
     }

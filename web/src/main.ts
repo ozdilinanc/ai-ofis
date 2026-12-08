@@ -107,6 +107,11 @@ addEventListener("keydown", e => { if (e.key === "Escape") select(null); });
 function sync() {
   let workersChanged = false;
   for (const [id, a] of Object.entries(state.agents)) if (!actors.has(id)) { makeActor(id, a.label); workersChanged = true; }
+  // workers that left the team (roster) lose their desk
+  for (const id of [...actors.keys()]) if (!id.startsWith("sub:") && !state.agents[id]) {
+    removeActor(id); workersChanged = true;
+    if (selected === id) select(null);
+  }
   if (workersChanged) layoutDesks(state);
   // interns
   for (const id of state.interns) if (!actors.has(id)) {
