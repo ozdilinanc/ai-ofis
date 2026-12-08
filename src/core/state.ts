@@ -48,10 +48,22 @@ function acquire(): number {
   for (;;) {
     try { return openSync(lock, "wx"); }
     catch (e: any) {
-      if (e.code !== "EEXIST") throw e;
+      // On Windows a lock file that is being deleted reports EPERM/EACCES instead of EEXIST.
+      if (!["EEXIST", "EPERM", "EACCES"].includes(e.code)) throw e;
       try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { unlinkSync(lock); continue; } } catch { /* raced */ }
       if (Date.now() > deadline) throw new Error("state.lock alınamadı");
       sleep(20);
+    }
+  }
+}
+
+function renameWithRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try { renameSync(from, to); return; }
+    catch (e: any) {
+      // Windows refuses to replace a file another process has open for reading; retry briefly.
+      if (i >= 50 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+      sleep(10);
     }
   }
 }
@@ -64,7 +76,7 @@ export function updateState(fn: (s: OfisState) => void): OfisState {
     fn(s);
     const tmp = stateFile() + "." + process.pid + ".tmp";
     writeFileSync(tmp, JSON.stringify(s, null, 2), "utf8");
-    renameSync(tmp, stateFile());
+    renameWithRetry(tmp, stateFile());
     return s;
   } finally {
     closeSync(fd);
