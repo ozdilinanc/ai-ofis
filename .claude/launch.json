@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "ofis-web", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "web", "--config", "web/vite.config.ts"], "port": 5174 }
+  ]
+}

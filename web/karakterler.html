@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Ofis · karakterler</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #26304a; color: #f3efe6; font: 15px/1.45 "Nunito", "Segoe UI Rounded", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  .tag { position: absolute; transform: translate(-50%, 0); padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; color: #fff; pointer-events: none; white-space: nowrap; box-shadow: 0 3px 0 rgba(0,0,0,.18); }
+  .zzz { position: absolute; transform: translate(-50%, -100%); font-weight: 800; color: #cfd8ff; pointer-events: none; font-size: 18px; letter-spacing: 2px; animation: drift 2.4s ease-in-out infinite; }
+  @keyframes drift { 0%,100% { transform: translate(-50%,-100%) } 50% { transform: translate(-30%,-130%) } }
+  .bar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 8px; background: rgba(15,19,33,.55); padding: 8px; border-radius: 18px; backdrop-filter: blur(6px); }
+  .bar button { font: inherit; font-weight: 700; color: #f3efe6; background: transparent; border: 0; padding: 8px 14px; border-radius: 12px; cursor: pointer; }
+  .bar button[aria-pressed="true"] { background: #f3efe6; color: #26304a; }
+  .bar button:focus-visible { outline: 3px solid #ffc93c; outline-offset: 2px; }
+  h1, p.hint, .bar { z-index: 2; }
+  h1 { position: fixed; top: 18px; left: 24px; margin: 0; font-size: 20px; font-weight: 800; }
+  p.hint { position: fixed; top: 46px; left: 24px; margin: 0; opacity: .75; max-width: 46ch; }
+</style>
+</head>
+<body>
+<h1>Ekip</h1>
+<p class="hint">Durum değiştirip nasıl göründüklerine bak. Fareyle sahneyi çevirebilirsin.</p>
+<div id="stage"></div>
+<div class="bar" role="group" aria-label="Durum">
+  <button data-s="idle" aria-pressed="true">Boşta</button>
+  <button data-s="working">Çalışıyor</button>
+  <button data-s="asking">Soru soruyor</button>
+  <button data-s="meeting">Toplantıda</button>
+  <button data-s="resting">Dinleniyor</button>
+</div>
+<script type="module" src="./src/karakterler.ts"></script>
+</body>
+</html>
