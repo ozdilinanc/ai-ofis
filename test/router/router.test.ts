@@ -1,0 +1,115 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { freshHome } from "../helpers.js";
+import { choose } from "../../src/router/router.js";
+import { applyError, isCooling } from "../../src/router/limits.js";
+import { loadState, updateState, type OfisState } from "../../src/core/state.js";
+import type { WorkerInfo } from "../../src/workers/types.js";
+
+const codex: WorkerInfo = { id: "codex", available: true, models: ["gpt-6.2-sol"], canGenerateImages: true };
+const gemini: WorkerInfo = { id: "gemini", available: true, models: ["gemini-3-flash"], canGenerateImages: true };
+const now = new Date("2026-12-08T12:00:00Z");
+const fresh = (): OfisState => { const s = loadState(); s.daily.date = "2026-12-08"; return s; };
+beforeEach(() => { freshHome(); });
+
+describe("choose", () => {
+  it("fresh state: image → codex", () => {
+    const c = choose("image", [codex, gemini], fresh(), { size: "normal", now });
+    expect(c).toMatchObject({ worker: "codex", model: "gpt-6.2-sol", key: "codex:gpt-6.2-sol" });
+  });
+
+  it("long_read prefers gemini on priors", () => {
+    expect(choose("long_read", [codex, gemini], fresh(), { size: "normal", now })).toMatchObject({ worker: "gemini" });
+  });
+
+  it("codex cooling down → gemini", () => {
+    const s = fresh(); s.cooldownUntil["codex:gpt-6.2-sol"] = "2026-12-08T13:00:00Z";
+    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "gemini" });
+  });
+
+  it("image with no capable worker → manual; code with none → null", () => {
+    const off = (w: WorkerInfo) => ({ ...w, available: false });
+    expect(choose("image", [off(codex), off(gemini)], fresh(), { size: "normal", now })).toBe("manual");
+    expect(choose("code", [off(codex), off(gemini)], fresh(), { size: "normal", now })).toBeNull();
+    expect(choose("image", [codex, { ...gemini }].map(w => ({ ...w, canGenerateImages: false })), fresh(), { size: "normal", now })).toBe("manual");
+  });
+
+  it("learned scores beat priors", () => {
+    const s = fresh();
+    s.stats["gemini:gemini-3-flash"] = { image: { runs: 5, scored: 5, scoreSum: 25, failures: 0, totalMs: 1 } };
+    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "gemini" });
+  });
+
+  it("unscored runs do not count as zero", () => {
+    const s = fresh();
+    s.stats["codex:gpt-6.2-sol"] = { image: { runs: 10, scored: 0, scoreSum: 0, failures: 0, totalMs: 1 } };
+    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "codex" });
+  });
+
+  it("exploration only on small tasks", () => {
+    const s = fresh();
+    s.stats["codex:gpt-6.2-sol"] = { image: { runs: 9, scored: 9, scoreSum: 45, failures: 0, totalMs: 1 } };
+    const rng = () => 0.05;
+    expect(choose("image", [codex, gemini], s, { size: "small", rng, now })).toMatchObject({ worker: "gemini" });
+    expect(choose("image", [codex, gemini], s, { size: "normal", rng, now })).toMatchObject({ worker: "codex" });
+  });
+
+  it("worker at ≥80% of daily calls is avoided", () => {
+    const s = fresh(); s.daily.calls.codex = 32;
+    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "gemini" });
+    expect(choose("image", [codex], s, { size: "normal", now })).toMatchObject({ worker: "codex" });
+  });
+
+  it("exclude and prefer", () => {
+    expect(choose("image", [codex, gemini], fresh(), { size: "normal", now, exclude: ["codex:gpt-6.2-sol"] })).toMatchObject({ worker: "gemini" });
+    expect(choose("image", [codex, gemini], fresh(), { size: "normal", now, prefer: "gemini" })).toMatchObject({ worker: "gemini" });
+  });
+
+  it("worker with no model list uses its bare id as key", () => {
+    const g = { ...gemini, models: [] };
+    expect(choose("long_read", [g], fresh(), { size: "normal", now })).toMatchObject({ worker: "gemini", key: "gemini", model: undefined });
+  });
+
+  it("limits candidate models to 3 per worker", () => {
+    const many = { ...codex, models: ["a", "b", "c", "d", "e"] };
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const c = choose("code", [many], fresh(), { size: "small", rng: () => 0.01, now, exclude: [...seen] });
+      if (c && c !== "manual") seen.add(c.key);
+    }
+    expect([...seen].sort()).toEqual(["codex:a", "codex:b", "codex:c"]);
+  });
+});
+
+describe("applyError", () => {
+  const key = "codex:gpt-6.2-sol";
+  const mins = () => (new Date(loadState().cooldownUntil[key]).getTime() - now.getTime()) / 60000;
+  it("backs off 5, 15, 45, 120 minutes", () => {
+    const got: number[] = [];
+    for (let i = 0; i < 5; i++) { applyError(key, { kind: "rate_limit", message: "" }, now); got.push(mins()); }
+    expect(got).toEqual([5, 15, 45, 120, 120]);
+  });
+  it("uses retryAfterSec when given", () => {
+    applyError(key, { kind: "quota", message: "", retryAfterSec: 90 }, now);
+    expect(mins()).toBe(1.5);
+  });
+  it("auth cools down 24h; other/timeout do not", () => {
+    applyError(key, { kind: "auth", message: "" }, now);
+    expect(mins()).toBe(24 * 60);
+    applyError("gemini", { kind: "timeout", message: "" }, now);
+    applyError("gemini", { kind: "other", message: "" }, now);
+    expect(loadState().cooldownUntil.gemini).toBeUndefined();
+  });
+  it("isCooling reflects state", () => {
+    applyError(key, { kind: "rate_limit", message: "" }, now);
+    const s = loadState();
+    expect(isCooling(s, key, now)).toBe(true);
+    expect(isCooling(s, key, new Date(now.getTime() + 6 * 60000))).toBe(false);
+  });
+  it("backoff counter resets after 24h", () => {
+    applyError(key, { kind: "rate_limit", message: "" }, now);
+    applyError(key, { kind: "rate_limit", message: "" }, now);
+    const later = new Date(now.getTime() + 25 * 3600_000);
+    applyError(key, { kind: "rate_limit", message: "" }, later);
+    expect((new Date(loadState().cooldownUntil[key]).getTime() - later.getTime()) / 60000).toBe(5);
+  });
+});
