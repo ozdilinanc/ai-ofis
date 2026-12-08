@@ -59,7 +59,11 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     if (t.worker && attempt === 0) {
       const info = infos.find(i => i.id === t.worker);
       if (!info?.available) return { durum: "isci_yok", hata: `${t.worker} kullanılamıyor: ${info?.reason ?? "tanınmıyor"}` };
-      choice = { worker: t.worker, model: t.model, key: keyOf(t.worker, t.model), reason: "lider özellikle istedi" };
+      choice = t.model
+        ? { worker: t.worker, model: t.model, key: keyOf(t.worker, t.model), reason: "lider özellikle istedi" }
+        : choose(t.type, [info], loadState(), { size: t.size ?? "normal", rng: ctx.rng, now: ctx.now() });
+      if (choice && choice !== "manual") choice = { ...choice, reason: "lider özellikle istedi" };
+      else return { durum: "isci_yok", hata: `${t.worker} şu an müsait değil (limit dinlenmesinde ya da bu işi yapamıyor)` };
     } else {
       choice = choose(t.type, infos, loadState(), { size: t.size ?? "normal", exclude: tried, rng: ctx.rng, now: ctx.now() });
     }

@@ -13,11 +13,11 @@ import { WORKER_SUFFIX } from "../../src/workers/protocol.js";
 import type { RunRequest, RunResult, WorkerAdapter } from "../../src/workers/types.js";
 
 type Beh = (req: RunRequest, kind: "run" | "resume", extra?: { sessionId: string; answer: string }) => Partial<RunResult> | Promise<Partial<RunResult>>;
-function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean } = {}) {
+function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean; models?: string[] } = {}) {
   const calls: { kind: string; req: RunRequest; sessionId?: string; answer?: string }[] = [];
   const a: WorkerAdapter & { calls: typeof calls } = {
     id, calls,
-    async detect() { return { id, available: opts.available ?? true, models: [], canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
+    async detect() { return { id, available: opts.available ?? true, models: opts.models ?? [], canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
     async run(req) { calls.push({ kind: "run", req }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "run")) }; },
     async resume(sessionId, answer, req) { calls.push({ kind: "resume", req, sessionId, answer }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "resume", { sessionId, answer })) }; },
   };
@@ -63,6 +63,16 @@ describe("leader tools", () => {
     expect(kinds()).toEqual(["task_assigned", "task_done"]);
     expect(loadState().stats.codex.image!.runs).toBe(1);
     expect(loadState().daily.calls.codex).toBe(1);
+  });
+
+  it("gorev_ver with isci but no model runs one of that worker's models", async () => {
+    const codex = fake("codex", () => ({ text: "c" }), { models: ["c-1"] });
+    const gem = fake("gemini", () => ({ text: "g" }), { models: ["g-pro", "g-flash"] });
+    const { call } = await connect([codex, gem]);
+    const r = await call("gorev_ver", { gorev: "Oku", gorev_turu: "research", isci: "gemini" });
+    expect(r.isci).toMatch(/^gemini:g-/);
+    expect(gem.calls[0].req.model).toMatch(/^g-/);
+    expect(codex.calls).toHaveLength(0);
   });
 
   it("rate_limit → cooldown event, falls back to gemini", async () => {
