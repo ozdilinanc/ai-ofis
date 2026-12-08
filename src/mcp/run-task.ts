@@ -31,7 +31,7 @@ export function settle(ctx: ToolContext, id: string, choice: Pick<Choice, "worke
     const err = r.error ?? { kind: "other" as const, message: "bilinmeyen hata" };
     const until = applyError(choice.key, err, ctx.now());
     // Login/install trouble is not rested; re-detect next time so a fresh login is seen at once.
-    if (err.kind === "auth" || err.kind === "not_installed") clearDetectCache();
+    if (err.kind === "auth" || err.kind === "not_installed" || err.kind === "bad_model") clearDetectCache();   // the worker may have dropped a model
     if (until) ctx.emit({ kind: "worker_cooldown", from: choice.key, taskId: id, text: err.kind, meta: { until: until.toISOString(), kind: err.kind } });
     ctx.emit({ kind: "task_failed", from: choice.key, to: "claude", taskId: id, text: clip(err.message, 200), durationMs: r.durationMs });
     return null;

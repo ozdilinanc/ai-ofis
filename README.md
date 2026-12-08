@@ -48,6 +48,8 @@ Gemini işçisi Antigravity CLI (`agy`) üzerinden çalışır. Google, kişisel
 
 Google AI Studio’dan ücretsiz bir API anahtarı alıp ofise ek bir işçi olarak bağlayabilirsin. Bu işçi sadece API’dir: proje dosyalarını göremez, yalnızca araştırma ve görsel işi alır. Codex ve Antigravity limite takıldığında yedek kota olarak işe yarar.
 
+Ücretsiz anahtarla yalnızca flash modelleri metin üretir; pro modelleri ve görsel üretimi ücretli plan ister (ücretsiz kotaları 0). İşçi bunu ilk denemede kendisi öğrenir, kullanamadığı modeli listeden çıkarır ve görsel işini diğer işçilere bırakır.
+
 1. https://aistudio.google.com/apikey adresinden bir anahtar oluştur.
 2. Anahtarı şu yollardan birine koy (eklenti anahtarı hiçbir yere yazmaz, loglamaz):
    - ortam değişkeni `GEMINI_API_KEY` (ya da `GOOGLE_API_KEY`), veya

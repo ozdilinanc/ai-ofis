@@ -40,6 +40,11 @@ export function makeAiStudioAdapter(opts: { baseUrl?: string; apiKey?: () => str
   const key = opts.apiKey ?? defaultKey;
   const history = new Map<string, Content[]>();   // stateless API: conversations kept here for resume
   let imageModel: string | undefined;
+  // Learned from real answers: models this key cannot use (retired, or "limit: 0" on its tier).
+  // Waiting does not fix those, so they leave the list instead of getting a cooldown.
+  const blocked = new Set<string>();
+  let noImages = false;
+  const NO_IMAGES = "bu anahtarın planında görsel üretimi yok (ücretsiz katmanda görsel kotası 0)";
 
   async function api(path: string, k: string, body?: unknown, timeoutMs = 30_000): Promise<{ status: number; json: any }> {
     const r = await fetch(`${base}${path}`, {
@@ -75,6 +80,7 @@ export function makeAiStudioAdapter(opts: { baseUrl?: string; apiKey?: () => str
       const rel = relative(req.cwd, target);
       if (!rel || rel.startsWith("..") || isAbsolute(rel)) return done({ ok: false, text: "", files: [], error: { kind: "other", message: "görsel yolu projenin dışında" } });
     }
+    if (target && noImages) return done({ ok: false, text: "", files: [], error: { kind: "bad_model", message: NO_IMAGES } });
     if (target && !imageModel) await self.detect().catch(() => undefined);   // learns the image model
     if (target && !imageModel) return done({ ok: false, text: "", files: [], error: { kind: "other", message: "bu anahtarla görsel modeli yok" } });
     const model = target ? imageModel : req.model;
@@ -90,7 +96,14 @@ export function makeAiStudioAdapter(opts: { baseUrl?: string; apiKey?: () => str
       const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
       return done({ ok: false, text: "", files: [], error: timedOut ? { kind: "timeout", message: "zaman aşımı" } : { kind: "other", message: `bağlantı hatası: ${e?.message ?? e}` } });
     }
-    if (res.status !== 200) return done({ ok: false, text: "", files: [], error: toError(res.status, res.json) });
+    if (res.status !== 200) {
+      const err = toError(res.status, res.json);
+      const unusable = res.status === 404 || (res.status === 429 && /limit:\s*0\b/.test(res.json?.error?.message ?? ""));
+      if (!unusable) return done({ ok: false, text: "", files: [], error: err });
+      blocked.add(model);
+      if (target) { noImages = true; imageModel = undefined; }
+      return done({ ok: false, text: "", files: [], error: { kind: "bad_model", message: target ? NO_IMAGES : `${model} bu anahtarla kullanılamıyor: ${err.message.slice(0, 200)}` } });
+    }
 
     const parts: Content["parts"] = res.json?.candidates?.[0]?.content?.parts ?? [];
     const text = parts.map(p => p.text ?? "").join("").trim();
@@ -118,10 +131,11 @@ export function makeAiStudioAdapter(opts: { baseUrl?: string; apiKey?: () => str
       if (res.status !== 200) return none(`anahtar çalışmıyor: ${toError(res.status, res.json).message}`);
       const names: string[] = (res.json?.models ?? [])
         .filter((m: any) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
-        .map((m: any) => String(m.name).replace(/^models\//, ""));
+        .map((m: any) => String(m.name).replace(/^models\//, ""))
+        .filter((n: string) => !blocked.has(n));
       const best = (re: RegExp) => names.filter(n => re.test(n)).sort(newer)[0];
       const models = [best(/^gemini-[\d.]+-pro$/), best(/^gemini-[\d.]+-flash$/)].filter((m): m is string => !!m);
-      imageModel = best(/^gemini-[\d.]+-.*image/);
+      imageModel = noImages ? undefined : best(/^gemini-[\d.]+-.*image/);
       if (!models.length && !imageModel) return none("anahtarla kullanılabilir Gemini modeli görünmüyor");
       return { id: "aistudio", available: true, models: models.length ? models : [imageModel!], canGenerateImages: !!imageModel, textOnly: true, note: NOTE };
     },

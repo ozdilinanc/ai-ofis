@@ -123,3 +123,53 @@ describe("AI Studio adapter (Gemini API key)", () => {
     expect(r.error!.message).not.toContain(KEY);
   });
 });
+
+// Real free-tier behaviour (seen with a real key): old models 404 "no longer available to new users",
+// and models the tier does not include answer 429 with "limit: 0" and a retryDelay of many hours.
+const zeroQuota = (model: string) => ({ status: 429, json: { error: { code: 429, status: "RESOURCE_EXHAUSTED",
+  message: `You exceeded your current quota.\n* Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: ${model}`,
+  details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "44517s" }] } } });
+const listOrAnswer = (s: Seen, onGen: (s: Seen) => { status?: number; json: unknown } | undefined) => {
+  if (s.url.startsWith("/v1beta/models?")) return { json: { models: [
+    { name: "models/gemini-4-flash", supportedGenerationMethods: ["generateContent"] },
+    { name: "models/gemini-4-pro", supportedGenerationMethods: ["generateContent"] },
+    { name: "models/gemini-4-flash-image", supportedGenerationMethods: ["generateContent"] },
+  ] } };
+  return onGen(s) ?? { json: { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }] } };
+};
+
+describe("AI Studio adapter: models the key cannot use", () => {
+  it("a model that is no longer available is dropped from the list", async () => {
+    reply = s => listOrAnswer(s, s => s.url.includes("gemini-4-pro") ? { status: 404, json: { error: { code: 404, status: "NOT_FOUND", message: "This model models/gemini-4-pro is no longer available to new users." } } } : undefined);
+    const a = adapter();
+    await a.detect();
+    const r = await a.run({ prompt: "x", cwd, model: "gemini-4-pro" });
+    expect(r.error!.kind).toBe("bad_model");
+    expect((await a.detect()).models).toEqual(["gemini-4-flash"]);
+  });
+
+  it("limit: 0 on a text model is not a timed wait: the model is dropped", async () => {
+    reply = s => listOrAnswer(s, s => s.url.includes("gemini-4-pro") ? zeroQuota("gemini-4-pro") : undefined);
+    const a = adapter();
+    await a.detect();
+    const r = await a.run({ prompt: "x", cwd, model: "gemini-4-pro" });
+    expect(r.error!.kind).toBe("bad_model");
+    expect(r.error!.retryAfterSec).toBeUndefined();
+    expect((await a.detect()).models).toEqual(["gemini-4-flash"]);
+  });
+
+  it("limit: 0 on the image model turns image work off and says the plan has no images", async () => {
+    reply = s => listOrAnswer(s, s => s.url.includes("image") ? zeroQuota("gemini-4-flash-image") : undefined);
+    const a = adapter();
+    await a.detect();
+    const r = await a.run({ prompt: "robot", cwd, outputPath: "r.png" });
+    expect(r.ok).toBe(false);
+    expect(r.error!.message).toContain("görsel");
+    const i = await a.detect();
+    expect(i.canGenerateImages).toBe(false);
+    expect(i.available).toBe(true);
+    const again = await a.run({ prompt: "robot", cwd, outputPath: "r.png" });
+    expect(again.error!.message).toContain("görsel");
+    expect(gen().filter(s => s.url.includes("image"))).toHaveLength(1);
+  });
+});
