@@ -1,0 +1,28 @@
+{
+  "name": "ai-ofis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude lider, Codex ve Gemini işçi: çok modelli ekip ve 3D ofis görünümü (Claude Code eklentisi)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p . && vite build web",
+    "test": "vitest run",
+    "setup": "node scripts/install.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
