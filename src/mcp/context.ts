@@ -14,7 +14,7 @@ export interface ToolContext {
 }
 
 export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "adapter" | "busy">> = {}): ToolContext {
-  const cwd = p.cwd ?? process.cwd();
+  const cwd = p.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   const ctx: ToolContext = {
     adapters: p.adapters ?? getAdapters(),
     session: p.session ?? process.env.CLAUDE_SESSION_ID ?? "oturum",
