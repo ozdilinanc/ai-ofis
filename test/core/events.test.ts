@@ -55,6 +55,20 @@ describe("event log", () => {
     expect(readEvents()).toHaveLength(800);
   });
 
+  it("watchEvents keeps a multi-byte character split across two writes intact", async () => {
+    appendEvent({ session: "s", project: "p", kind: "tool_use", text: "old" });
+    const got: string[] = [];
+    const stop = watchEvents(e => got.push(e.text ?? ""), 50);
+    const line = Buffer.from(JSON.stringify({ id: "x1", ts: "t", session: "s", project: "p", kind: "tool_use", text: "ağaç" }) + "\n", "utf8");
+    const mid = line.indexOf(Buffer.from("ğ", "utf8")) + 1; // inside the 2-byte "ğ"
+    appendFileSync(join(home, "events.jsonl"), line.subarray(0, mid));
+    await new Promise(r => setTimeout(r, 200));
+    appendFileSync(join(home, "events.jsonl"), line.subarray(mid));
+    await new Promise(r => setTimeout(r, 200));
+    stop();
+    expect(got).toEqual(["ağaç"]);
+  });
+
   it("watchEvents delivers new events", async () => {
     appendEvent({ session: "s", project: "p", kind: "tool_use", text: "old" });
     const got: string[] = [];

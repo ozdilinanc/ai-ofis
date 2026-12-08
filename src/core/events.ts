@@ -64,10 +64,11 @@ export function watchEvents(onEvent: (e: OfisEvent) => void, intervalMs = 250): 
       const buf = Buffer.alloc(size - pos);
       readSync(fd, buf, 0, buf.length, pos);
       pos = size;
-      const text = carry + buf.toString("utf8");
-      const cut = text.lastIndexOf("\n");
-      carry = cut < 0 ? text : text.slice(cut + 1);
-      if (cut >= 0) for (const e of parseLines(text.slice(0, cut))) onEvent(e);
+      // Keep the partial tail as bytes so a split multi-byte character is never decoded early.
+      const data = Buffer.concat([carry, buf]);
+      const cut = data.lastIndexOf(0x0a);
+      carry = cut < 0 ? data : Buffer.from(data.subarray(cut + 1));
+      if (cut >= 0) for (const e of parseLines(data.subarray(0, cut).toString("utf8"))) onEvent(e);
     } finally { closeSync(fd); }
   }, intervalMs);
   return () => clearInterval(timer);

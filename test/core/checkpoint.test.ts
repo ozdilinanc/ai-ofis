@@ -56,6 +56,20 @@ describe("checkpoints", () => {
     expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("A\n");
   });
 
+  it("restores exact bytes (LF and CRLF) even with core.autocrlf=true", async () => {
+    const d = repo();
+    git(d, "config", "core.autocrlf", "true");
+    const LF = ["bir", "iki", ""].join(String.fromCharCode(10));
+    const CRLF = ["bir", "iki", ""].join(String.fromCharCode(13, 10));
+    writeFileSync(join(d, "lf.txt"), LF);
+    writeFileSync(join(d, "crlf.txt"), CRLF);
+    await createCheckpoint(d, "eol");
+    writeFileSync(join(d, "lf.txt"), "x"); writeFileSync(join(d, "crlf.txt"), "x");
+    await restoreCheckpoint(d, "eol");
+    expect(readFileSync(join(d, "lf.txt"), "utf8")).toBe(LF);
+    expect(readFileSync(join(d, "crlf.txt"), "utf8")).toBe(CRLF);
+  });
+
   it("not a repo → ok:false with Turkish reason", async () => {
     const d = mkdtempSync(join(tmpdir(), "norepo-"));
     expect(await createCheckpoint(d, "t4")).toEqual({ ok: false, reason: "git deposu değil, geri alma yok" });

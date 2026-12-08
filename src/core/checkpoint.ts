@@ -5,8 +5,11 @@ import { runProcess } from "../workers/process.js";
 
 const ID_ENV = { GIT_AUTHOR_NAME: "ai-ofis", GIT_AUTHOR_EMAIL: "ai-ofis@localhost", GIT_COMMITTER_NAME: "ai-ofis", GIT_COMMITTER_EMAIL: "ai-ofis@localhost" };
 
+// Snapshots must keep exact bytes: no CRLF/LF conversion on the way in or out.
+const RAW = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.eol=lf"];
+
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const r = await runProcess("git", args, { cwd, timeoutMs: 120_000, env: { ...process.env, ...env } });
+  const r = await runProcess("git", [...RAW, ...args], { cwd, timeoutMs: 120_000, env: { ...process.env, ...env } });
   if (r.code !== 0) throw new Error(`git ${args[0]}: ${r.stderr.trim() || r.spawnError}`);
   return r.stdout.trim();
 }

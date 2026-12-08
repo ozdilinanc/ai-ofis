@@ -1,0 +1,163 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { freshHome } from "../helpers.js";
+import { createServer } from "../../src/mcp/server.js";
+import { readEvents } from "../../src/core/events.js";
+import { loadState } from "../../src/core/state.js";
+import { WORKER_SUFFIX } from "../../src/workers/protocol.js";
+import type { RunRequest, RunResult, WorkerAdapter } from "../../src/workers/types.js";
+
+type Beh = (req: RunRequest, kind: "run" | "resume", extra?: { sessionId: string; answer: string }) => Partial<RunResult> | Promise<Partial<RunResult>>;
+function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean } = {}) {
+  const calls: { kind: string; req: RunRequest; sessionId?: string; answer?: string }[] = [];
+  const a: WorkerAdapter & { calls: typeof calls } = {
+    id, calls,
+    async detect() { return { id, available: opts.available ?? true, models: [], canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
+    async run(req) { calls.push({ kind: "run", req }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "run")) }; },
+    async resume(sessionId, answer, req) { calls.push({ kind: "resume", req, sessionId, answer }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "resume", { sessionId, answer })) }; },
+  };
+  return a;
+}
+
+let cwd: string;
+beforeEach(() => {
+  freshHome();
+  cwd = mkdtempSync(join(tmpdir(), "mcp-proj-"));
+  execFileSync("git", ["init", "-q"], { cwd });
+  writeFileSync(join(cwd, "a.txt"), "A\n");
+});
+
+async function connect(adapters: WorkerAdapter[], rng = () => 0.99) {
+  const server = createServer({ adapters, session: "s1", project: "proj", cwd, rng });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0" });
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  const call = async (name: string, args: object = {}) => {
+    const r: any = await client.callTool({ name, arguments: args });
+    return JSON.parse(r.content[r.content.length - 1].text);
+  };
+  return { call, client };
+}
+const kinds = () => readEvents().map(e => e.kind);
+
+describe("leader tools", () => {
+  it("lists all tools", async () => {
+    const { client } = await connect([]);
+    const names = (await client.listTools()).tools.map(t => t.name).sort();
+    expect(names).toEqual(["ekip_durumu", "geri_al", "gorev_ver", "gorsel_uret", "puanla", "soruyu_cevapla", "toplanti"]);
+  });
+
+  it("gorev_ver image → codex, prompt ends with suffix, events and stats", async () => {
+    const codex = fake("codex", () => ({ text: "resim hazır", files: ["robot.png"] }));
+    const gem = fake("gemini", () => ({ text: "x" }));
+    const { call } = await connect([codex, gem]);
+    const r = await call("gorev_ver", { gorev: "Robot çiz", gorev_turu: "image" });
+    expect(r).toMatchObject({ durum: "bitti", isci: "codex", ozet: "resim hazır", dosyalar: ["robot.png"] });
+    expect(codex.calls[0].req.prompt.startsWith("Robot çiz")).toBe(true);
+    expect(gem.calls).toHaveLength(0);
+    expect(kinds()).toEqual(["task_assigned", "task_done"]);
+    expect(loadState().stats.codex.image!.runs).toBe(1);
+    expect(loadState().daily.calls.codex).toBe(1);
+  });
+
+  it("rate_limit → cooldown event, falls back to gemini", async () => {
+    const codex = fake("codex", () => ({ ok: false, error: { kind: "rate_limit", message: "429" } }));
+    const gem = fake("gemini", () => ({ text: "gemini yaptı" }));
+    const { call } = await connect([codex, gem]);
+    const r = await call("gorev_ver", { gorev: "Robot çiz", gorev_turu: "image" });
+    expect(r).toMatchObject({ durum: "bitti", isci: "gemini" });
+    expect(kinds()).toEqual(["task_assigned", "worker_cooldown", "task_failed", "task_assigned", "task_done"]);
+    expect(loadState().cooldownUntil.codex).toBeDefined();
+  });
+
+  it("question flow: soru then soruyu_cevapla resumes the same session", async () => {
+    const codex = fake("codex", (_r, kind) => kind === "run" ? { sessionId: "sid-1", text: "dur", question: "hangi renk?" } : { text: "kırmızı yaptım" });
+    const { call } = await connect([codex]);
+    const q = await call("gorev_ver", { gorev: "Robot çiz", gorev_turu: "image" });
+    expect(q).toMatchObject({ durum: "soru", soru: "hangi renk?" });
+    const a = await call("soruyu_cevapla", { gorev_id: q.gorev_id, cevap: "kırmızı" });
+    expect(a).toMatchObject({ durum: "bitti", ozet: "kırmızı yaptım" });
+    expect(codex.calls[1]).toMatchObject({ kind: "resume", sessionId: "sid-1", answer: "kırmızı" });
+    expect(kinds()).toEqual(["task_assigned", "task_question", "task_answered", "task_done"]);
+  });
+
+  it("6th call under one parent needs user approval; approval lets it run", async () => {
+    const codex = fake("codex", () => ({ text: "ok" }));
+    const { call } = await connect([codex]);
+    for (let i = 0; i < 5; i++) expect((await call("gorev_ver", { gorev: `iş ${i}`, gorev_turu: "code", ust_gorev: "P" })).durum).toBe("bitti");
+    const r = await call("gorev_ver", { gorev: "iş 6", gorev_turu: "code", ust_gorev: "P" });
+    expect(r).toMatchObject({ needsUserApproval: true });
+    expect(codex.calls).toHaveLength(5);
+    expect(kinds().at(-1)).toBe("needs_user");
+    expect((await call("gorev_ver", { gorev: "iş 6", gorev_turu: "code", ust_gorev: "P", kullanici_onayladi: true })).durum).toBe("bitti");
+  });
+
+  it("gorsel_uret with no capable worker → elle with a prompt", async () => {
+    const { call } = await connect([fake("codex", () => ({}), { available: false }), fake("gemini", () => ({}), { images: false })]);
+    const r = await call("gorsel_uret", { aciklama: "sevimli robot", hedef_yol: "assets/robot.png" });
+    expect(r.durum).toBe("elle");
+    expect(r.prompt).toContain("sevimli robot");
+    expect(kinds()).toEqual(["needs_user"]);
+  });
+
+  it("gorsel_uret tells the worker the target path", async () => {
+    const codex = fake("codex", () => ({ text: "kaydettim", files: ["assets/robot.png"] }));
+    const { call } = await connect([codex]);
+    const r = await call("gorsel_uret", { aciklama: "sevimli robot", hedef_yol: "assets/robot.png" });
+    expect(r.durum).toBe("bitti");
+    expect(codex.calls[0].req.prompt).toContain("assets/robot.png");
+  });
+
+  it("toplanti: max 3 participants, 2 rounds, round 2 sees others", async () => {
+    const mk = (id: string) => fake(id, req => ({ text: `${id} der ki: ${req.prompt.includes("Diğerlerinin cevapları") ? "revize" : "ilk"}` }));
+    const ws = ["w1", "w2", "w3", "w4"].map(mk);
+    const { call } = await connect(ws);
+    const r = await call("toplanti", { soru: "Hangi framework?", tur: 2 });
+    expect(r.katilimcilar).toHaveLength(3);
+    expect(readEvents().filter(e => e.kind === "meeting_turn")).toHaveLength(6);
+    const used = ws.filter(w => w.calls.length);
+    expect(used).toHaveLength(3);
+    const r2 = used[0].calls[1].req.prompt;
+    expect(r2).toContain("Diğerlerinin cevapları");
+    expect(r2).toContain(`${used[1].id} der ki: ilk`);
+    expect(r2.split("Diğerlerinin cevapları")[1]).not.toContain(`${used[0].id} der ki: ilk`);
+    expect(kinds()[0]).toBe("meeting_start");
+    expect(kinds().at(-1)).toBe("meeting_end");
+  });
+
+  it("puanla records the score", async () => {
+    const { call } = await connect([fake("codex", () => ({ text: "ok" }))]);
+    const r = await call("gorev_ver", { gorev: "x", gorev_turu: "code" });
+    await call("puanla", { gorev_id: r.gorev_id, puan: 4 });
+    expect(loadState().stats.codex.code).toMatchObject({ scored: 1, scoreSum: 4 });
+    expect(kinds().at(-1)).toBe("task_scored");
+  });
+
+  it("geri_al restores what the worker changed", async () => {
+    const codex = fake("codex", req => { writeFileSync(join(req.cwd, "a.txt"), "bozuldu\n"); return { text: "değiştirdim" }; });
+    const { call } = await connect([codex]);
+    const r = await call("gorev_ver", { gorev: "x", gorev_turu: "code" });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("bozuldu\n");
+    await call("geri_al", { gorev_id: r.gorev_id });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A\n");
+    expect(kinds().at(-1)).toBe("checkpoint_restored");
+  });
+
+  it("ekip_durumu reports availability and emits worker_status", async () => {
+    const { call } = await connect([fake("codex", () => ({})), fake("gemini", () => ({}), { available: false })]);
+    const r = await call("ekip_durumu");
+    expect(r.isciler.map((i: any) => [i.anahtar, i.durum])).toEqual([["codex", "müsait"], ["gemini", "yok: yok"]]);
+    expect(kinds()).toEqual(["worker_status", "worker_status"]);
+  });
+
+  it("long summaries are truncated to 1500 chars", async () => {
+    const { call } = await connect([fake("codex", () => ({ text: "y".repeat(5000) }))]);
+    const r = await call("gorev_ver", { gorev: "x", gorev_turu: "code" });
+    expect(r.ozet.length).toBeLessThanOrEqual(1500);
+  });
+});
