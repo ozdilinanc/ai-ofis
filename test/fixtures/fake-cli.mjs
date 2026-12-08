@@ -20,7 +20,14 @@ process.stdin.on("end", () => {
   const json = args.includes("--json") || args.includes("--output-format");
   const sid = process.env.FAKE_SESSION ?? "11111111-2222-3333-4444-555555555555";
   const finish = (text) => {
-    if (flavor === "gemini") { console.log(JSON.stringify({ session_id: sid, response: text, stats: {} })); return; }
+    if (flavor === "gemini") {
+      if (process.env.FAKE_GEMINI_STREAM) {
+        console.log(JSON.stringify({ type: "init", session_id: sid, model: "gemini-3-flash" }));
+        for (const part of [text.slice(0, 3), text.slice(3)]) console.log(JSON.stringify({ type: "message", role: "assistant", content: part, delta: true }));
+        console.log(JSON.stringify({ type: "result", status: "success", stats: {} }));
+      } else console.log(JSON.stringify({ session_id: sid, response: text, stats: {} }));
+      return;
+    }
     if (out) writeFileSync(out, text, "utf8");
     if (json) {
       console.log(JSON.stringify({ type: "thread.started", thread_id: sid }));
@@ -33,7 +40,8 @@ process.stdin.on("end", () => {
   if (mode === "question") return finish("Bir karar lazım.\nSORU: hangi renk?");
   if (mode === "ok") return finish("tamam: " + input.slice(0, 40));
   if (mode.startsWith("fail:")) {
-    const [, msg, code] = mode.split(":");
+    const cut = mode.lastIndexOf(":");
+    const msg = mode.slice(5, cut), code = mode.slice(cut + 1);
     if (flavor === "codex" && json) console.log(JSON.stringify({ type: "turn.failed", error: { message: msg } }));
     process.stderr.write(msg + "\n");
     process.exit(Number(code ?? 1));
