@@ -74,7 +74,8 @@ export function makeCodexAdapter(opts: AdapterOptions & { codexHome?: string } =
     },
     resume(sessionId, answer, req) {
       // `exec resume` takes no -C/-s: the process cwd is the task cwd.
-      return exec(["exec", "resume", "--json", "--skip-git-repo-check", sessionId, "-"], `${answer}\n\n${WORKER_SUFFIX}`, req);
+      // Without this the resumed thread runs read-only (checked against the real CLI).
+      return exec(["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', sessionId, "-"], `${answer}\n\n${WORKER_SUFFIX}`, req);
     },
   };
 }

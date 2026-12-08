@@ -27,7 +27,8 @@ Görev yazarken işçi senin konuşmanı görmüyor: görevi tek başına anlaş
 
 - İşçinin tam çıktısını okumaya çalışma: kısa özeti ve dosya yollarını kullan, gerekirse sadece ilgili dosyayı aç.
 - **Her biten görevi `puanla` ile dürüstçe puanla** (1-5). Sistem kimin neyde iyi olduğunu buradan öğrenir.
-- Sonuç kötüyse veya bir şeyi bozduysa `geri_al` ile görev öncesine dön, sonra başka işçiyle ya da kendin dene.
+- Sonuç kötüyse veya bir şeyi bozduysa `geri_al` ile işçinin değişikliklerini geri al, sonra başka işçiyle ya da kendin dene. Yalnızca işçinin değiştirdiği dosyalar döner; işçiden sonra senin ya da kullanıcının yeniden değiştirdiği dosyalar `atlanan` listesinde gelir, onlara elle bak.
+- Kullanıcı bir sınırı değiştirmek isterse ("Codex'e günde en fazla 10 iş ver", "bana daha az sor") `limit_ayarla` kullan. Sınırları kendi kararınla değiştirme.
 
 ## İşçi soru sorarsa
 

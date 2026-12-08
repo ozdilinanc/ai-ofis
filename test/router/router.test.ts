@@ -92,9 +92,10 @@ describe("applyError", () => {
     applyError(key, { kind: "quota", message: "", retryAfterSec: 90 }, now);
     expect(mins()).toBe(1.5);
   });
-  it("auth cools down 24h; other/timeout do not", () => {
+  it("auth / not_installed / other / timeout set no rest (detection decides, so a fresh login works at once)", () => {
     applyError(key, { kind: "auth", message: "" }, now);
-    expect(mins()).toBe(24 * 60);
+    applyError(key, { kind: "not_installed", message: "" }, now);
+    expect(loadState().cooldownUntil[key]).toBeUndefined();
     applyError("gemini", { kind: "timeout", message: "" }, now);
     applyError("gemini", { kind: "other", message: "" }, now);
     expect(loadState().cooldownUntil.gemini).toBeUndefined();

@@ -16,12 +16,12 @@ export function minutesLeft(s: OfisState, key: string, now = new Date()): number
 
 /** Puts a worker/model key to rest after an error. Returns the rest end, or null if no rest applies. */
 export function applyError(key: string, err: WorkerError, now = new Date()): Date | null {
-  if (err.kind === "other" || err.kind === "timeout" || err.kind === "bad_model") return null;
+  // Login and install problems are not rests: detection reports them, and a fresh login works at once.
+  if (err.kind === "other" || err.kind === "timeout" || err.kind === "bad_model" || err.kind === "auth" || err.kind === "not_installed") return null;
   let until: Date | null = null;
   updateState(s => {
     let ms: number;
-    if (err.kind === "auth" || err.kind === "not_installed") ms = DAY_MS;
-    else if (err.retryAfterSec) ms = err.retryAfterSec * 1000;
+    if (err.retryAfterSec) ms = err.retryAfterSec * 1000;
     else {
       const c = s.cooldownCount[key];
       const n = c && now.getTime() - new Date(c.since).getTime() < DAY_MS ? c.n : 0;

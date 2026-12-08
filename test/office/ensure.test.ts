@@ -21,6 +21,14 @@ describe("ensureOfficeServer", () => {
     expect(b).toEqual({ url: a.url, started: false });
   }, 30000);
 
+  it("two sessions starting at once share one server", async () => {
+    const [a, b] = await Promise.all([ensureOfficeServer({ command: entry }), ensureOfficeServer({ command: entry })]);
+    expect(a.url).toBe(b.url);
+    expect([a.started, b.started].filter(Boolean)).toHaveLength(1);
+    // nothing listening on the next port: no second server was started
+    await expect(fetch(`http://127.0.0.1:${Number(new URL(a.url).port) + 1}/health`, { signal: AbortSignal.timeout(1500) })).rejects.toThrow();
+  }, 30000);
+
   it("restarts when office.json points at a dead pid", async () => {
     writeFileSync(join(home, "office.json"), JSON.stringify({ port: 47799, pid: 999999 }));
     const a = await ensureOfficeServer({ command: entry });

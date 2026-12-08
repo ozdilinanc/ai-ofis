@@ -27,8 +27,15 @@ function sendJson(res: ServerResponse, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+/** Only requests addressed to this machine by name: blocks DNS-rebinding pages from reading the event log. */
+function allowedHost(host: string | undefined, port: number): boolean {
+  return !!host && [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`].includes(host.toLowerCase());
+}
+
 function serveStatic(req: IncomingMessage, res: ServerResponse) {
-  const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+  let urlPath: string;
+  try { urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname); }
+  catch { res.writeHead(400).end(); return; }
   let file = normalize(join(WEB_DIST, urlPath));
   if (!file.startsWith(WEB_DIST + sep) && file !== WEB_DIST) { res.writeHead(403).end(); return; }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(WEB_DIST, "index.html");
@@ -40,6 +47,12 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
 export async function startOfficeServer(opts: { port?: number } = {}): Promise<{ port: number; address: string; close(): Promise<void> }> {
   const clients = new Set<ServerResponse>();
   const server = createServer((req, res) => {
+    try { handle(req, res); }
+    catch { if (!res.headersSent) res.writeHead(500); res.end(); }
+  });
+  function handle(req: IncomingMessage, res: ServerResponse) {
+    const port = (server.address() as import("node:net").AddressInfo).port;
+    if (!allowedHost(req.headers.host, port)) { res.writeHead(403).end(); return; }
     const url = new URL(req.url ?? "/", "http://x");
     if (url.pathname === "/health") { res.writeHead(200, { "content-type": "text/plain" }).end("ok"); return; }
     if (url.pathname === "/api/events") { sendJson(res, readEvents({ limit: Number(url.searchParams.get("limit") ?? 500) })); return; }
@@ -52,7 +65,7 @@ export async function startOfficeServer(opts: { port?: number } = {}): Promise<{
       return;
     }
     serveStatic(req, res);
-  });
+  }
 
   const base = opts.port ?? DEFAULT_PORT;
   let port = base;

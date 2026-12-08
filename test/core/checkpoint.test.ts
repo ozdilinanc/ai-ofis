@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, unlinkSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { createCheckpoint, restoreCheckpoint } from "../../src/core/checkpoint.js";
+import { createCheckpoint, restoreCheckpoint, sealCheckpoint } from "../../src/core/checkpoint.js";
 
 const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" });
 function repo(commit = true): string {
@@ -68,6 +68,54 @@ describe("checkpoints", () => {
     await restoreCheckpoint(d, "eol");
     expect(readFileSync(join(d, "lf.txt"), "utf8")).toBe(LF);
     expect(readFileSync(join(d, "crlf.txt"), "utf8")).toBe(CRLF);
+  });
+
+  it("never deletes a committed file that matches .gitignore", async () => {
+    const d = repo();
+    writeFileSync(join(d, ".gitignore"), "ignored.txt\n*.env\n");
+    writeFileSync(join(d, "secret.env"), "KEY=1\n");
+    git(d, "add", "-f", "secret.env"); git(d, "add", ".gitignore"); git(d, "commit", "-qm", "env");
+    await createCheckpoint(d, "ign");
+    writeFileSync(join(d, "a.txt"), "işçi\n");
+    const r = await restoreCheckpoint(d, "ign");
+    expect(readFileSync(join(d, "secret.env"), "utf8")).toBe("KEY=1\n");
+    expect(r.removed).not.toContain("secret.env");
+  });
+
+  it("removes a new file with a Turkish name and reports it readably", async () => {
+    const d = repo();
+    await createCheckpoint(d, "tr");
+    writeFileSync(join(d, "yeni-ğüş.txt"), "x\n");
+    const r = await restoreCheckpoint(d, "tr");
+    expect(existsSync(join(d, "yeni-ğüş.txt"))).toBe(false);
+    expect(r.removed).toEqual(["yeni-ğüş.txt"]);
+  });
+
+  it("after sealing, undo reverts only the worker's changes and keeps later edits by others", async () => {
+    const d = repo();
+    await createCheckpoint(d, "w");
+    writeFileSync(join(d, "a.txt"), "işçi yazdı\n");
+    writeFileSync(join(d, "isci.txt"), "işçi\n");
+    await sealCheckpoint(d, "w");
+    writeFileSync(join(d, "b.txt"), "lider sonra düzeltti\n");
+    writeFileSync(join(d, "lider.txt"), "lider\n");
+    const r = await restoreCheckpoint(d, "w");
+    expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("A\n");
+    expect(existsSync(join(d, "isci.txt"))).toBe(false);
+    expect(readFileSync(join(d, "b.txt"), "utf8")).toBe("lider sonra düzeltti\n");
+    expect(readFileSync(join(d, "lider.txt"), "utf8")).toBe("lider\n");
+    expect(r).toMatchObject({ restored: ["a.txt"], removed: ["isci.txt"], skipped: [] });
+  });
+
+  it("after sealing, a file someone changed again is left alone and reported", async () => {
+    const d = repo();
+    await createCheckpoint(d, "w2");
+    writeFileSync(join(d, "a.txt"), "işçi yazdı\n");
+    await sealCheckpoint(d, "w2");
+    writeFileSync(join(d, "a.txt"), "lider üstüne yazdı\n");
+    const r = await restoreCheckpoint(d, "w2");
+    expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("lider üstüne yazdı\n");
+    expect(r.skipped).toEqual(["a.txt"]);
   });
 
   it("not a repo → ok:false with Turkish reason", async () => {

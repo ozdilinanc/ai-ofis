@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -49,7 +49,23 @@ describe("leader tools", () => {
   it("lists all tools", async () => {
     const { client } = await connect([]);
     const names = (await client.listTools()).tools.map(t => t.name).sort();
-    expect(names).toEqual(["ekip_durumu", "geri_al", "gorev_ver", "gorsel_uret", "puanla", "soruyu_cevapla", "toplanti"]);
+    expect(names).toEqual(["ekip_durumu", "geri_al", "gorev_ver", "gorsel_uret", "limit_ayarla", "puanla", "soruyu_cevapla", "toplanti"]);
+  });
+
+  it("limit_ayarla changes a worker's daily cap (shown by ekip_durumu)", async () => {
+    const { call } = await connect([fake("codex", () => ({}))]);
+    const r = await call("limit_ayarla", { isci: "codex", gunluk_cagri: 10 });
+    expect(r.durum).toBe("tamam");
+    expect(loadState().limits.dailyCalls.codex).toBe(10);
+    expect((await call("ekip_durumu")).isciler[0].gunluk).toBe("0/10");
+  });
+
+  it("limit_ayarla changes the per-task call cap that asks the user", async () => {
+    const { call } = await connect([fake("codex", () => ({ text: "ok" }))]);
+    await call("limit_ayarla", { ust_gorev_siniri: 1 });
+    await call("gorev_ver", { gorev: "1", gorev_turu: "code", ust_gorev: "site" });
+    const r = await call("gorev_ver", { gorev: "2", gorev_turu: "code", ust_gorev: "site" });
+    expect(r.needsUserApproval).toBe(true);
   });
 
   it("gorev_ver image → codex, prompt ends with suffix, events and stats", async () => {
@@ -166,6 +182,27 @@ describe("leader tools", () => {
     await call("geri_al", { gorev_id: r.gorev_id });
     expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A\n");
     expect(kinds().at(-1)).toBe("checkpoint_restored");
+  });
+
+  it("geri_al also undoes what a failed first attempt left behind (one undo point per task)", async () => {
+    const codex = fake("codex", req => { writeFileSync(join(req.cwd, "yarim.txt"), "yarım\n"); return { ok: false, error: { kind: "rate_limit", message: "429" } }; });
+    const gem = fake("gemini", () => ({ text: "bitti" }));
+    const { call } = await connect([codex, gem]);
+    const r = await call("gorev_ver", { gorev: "x", gorev_turu: "image" });
+    expect(r.isci).toBe("gemini");
+    await call("geri_al", { gorev_id: r.gorev_id });
+    expect(existsSync(join(cwd, "yarim.txt"))).toBe(false);
+  });
+
+  it("geri_al keeps the leader's later edits to other files", async () => {
+    const codex = fake("codex", req => { writeFileSync(join(req.cwd, "a.txt"), "işçi\n"); return { text: "tamam" }; });
+    const { call } = await connect([codex]);
+    const r = await call("gorev_ver", { gorev: "x", gorev_turu: "code" });
+    writeFileSync(join(cwd, "lider.txt"), "lider ekledi\n");
+    const g = await call("geri_al", { gorev_id: r.gorev_id });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A\n");
+    expect(readFileSync(join(cwd, "lider.txt"), "utf8")).toBe("lider ekledi\n");
+    expect(g.atlanan).toEqual([]);
   });
 
   it("ekip_durumu reports availability and emits worker_status", async () => {

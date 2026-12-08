@@ -6,7 +6,7 @@ import { registerEkipDurumu } from "./tools/ekip-durumu.js";
 import { registerGorevVer } from "./tools/gorev-ver.js";
 import { registerGorselUret } from "./tools/gorsel-uret.js";
 import { registerToplanti } from "./tools/toplanti.js";
-import { registerGeriAl, registerPuanla } from "./tools/puanla.js";
+import { registerGeriAl, registerLimitAyarla, registerPuanla } from "./tools/puanla.js";
 
 export function createServer(p: Partial<Pick<ToolContext, "adapters" | "session" | "project" | "cwd" | "rng" | "now">> = {}): McpServer {
   const ctx = makeContext(p);
@@ -17,6 +17,7 @@ export function createServer(p: Partial<Pick<ToolContext, "adapters" | "session"
   registerToplanti(server, ctx);
   registerPuanla(server, ctx);
   registerGeriAl(server, ctx);
+  registerLimitAyarla(server, ctx);
   return server;
 }
 

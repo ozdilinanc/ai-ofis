@@ -11,7 +11,7 @@ export interface OfisState {
   cooldownCount: Record<string, { n: number; since: string }>;
   tasks: Record<string, TaskRecord>;
   daily: { date: string; calls: Record<string, number> };
-  limits: { dailyCalls: Record<string, number> };
+  limits: { dailyCalls: Record<string, number>; parentCalls?: number };
 }
 
 const stateFile = () => join(ofisHome(), "state.json");
@@ -36,7 +36,7 @@ export function loadState(): OfisState {
   try {
     const d = defaults();
     const s = JSON.parse(readFileSync(f, "utf8"));
-    return { ...d, ...s, limits: { dailyCalls: { ...d.limits.dailyCalls, ...(s.limits?.dailyCalls ?? {}) } } };
+    return { ...d, ...s, limits: { ...s.limits, dailyCalls: { ...d.limits.dailyCalls, ...(s.limits?.dailyCalls ?? {}) } } };
   } catch { return defaults(); }
 }
 

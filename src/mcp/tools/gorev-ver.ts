@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { loadState } from "../../core/state.js";
+import { sealCheckpoint } from "../../core/checkpoint.js";
 import { clip, reply, type ToolContext } from "../context.js";
 import { runTask, settle, type TaskOutcome } from "../run-task.js";
 
@@ -48,6 +49,7 @@ export function registerGorevVer(server: McpServer, ctx: ToolContext) {
     let r;
     try { r = await adapter.resume(t.sessionId, a.cevap, { prompt: "", cwd: t.cwd, model: t.key.split(":")[1] }); }
     finally { ctx.busy.delete(t.key); }
+    await sealCheckpoint(t.cwd, a.gorev_id).catch(() => {});
     const o: TaskOutcome = settle(ctx, a.gorev_id, { worker, key: t.key }, t.type, r, true)
       ?? { durum: "hata", gorev_id: a.gorev_id, isci: t.key, hata: r.error?.message ?? "hata" };
     return reply(describeOutcome(o), o as Record<string, unknown>);

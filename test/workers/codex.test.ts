@@ -104,4 +104,15 @@ describe("codex adapter", () => {
     expect(args).not.toContain("-C");
     expect(readFileSync(stdinFile, "utf8").startsWith("kırmızı")).toBe(true);
   });
+
+  it("resume keeps write access (a real resume fell back to read-only)", async () => {
+    const argsFile = join(dir, "args.json");
+    env({ FAKE_MODE: "ok", FAKE_ARGS_FILE: argsFile });
+    await adapter().resume("abc-123", "evet", { prompt: "", cwd: dir });
+    const args: string[] = JSON.parse(readFileSync(argsFile, "utf8"));
+    const i = args.indexOf('sandbox_mode="workspace-write"');
+    expect(i).toBeGreaterThan(0);
+    expect(args[i - 1]).toBe("-c");
+    expect(i).toBeLessThan(args.indexOf("abc-123"));
+  });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createServer as netServer, type Server } from "node:net";
+import { request as httpRequest } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshHome } from "../helpers.js";
@@ -19,6 +20,23 @@ describe("office server", () => {
     const s = await start();
     expect(await (await get(s.port, "/health")).text()).toBe("ok");
     expect(JSON.parse(readFileSync(join(home, "office.json"), "utf8"))).toMatchObject({ port: s.port, pid: process.pid });
+  });
+
+  it("a malformed URL gets 400 and the server keeps running", async () => {
+    const s = await start();
+    expect((await get(s.port, "/%E0%A4%A")).status).toBe(400);
+    expect(await (await get(s.port, "/health")).text()).toBe("ok");
+  });
+
+  it("refuses requests whose Host is not localhost (DNS rebinding)", async () => {
+    const s = await start();
+    const withHost = (host: string) => new Promise<number>((resolve, reject) => {
+      httpRequest({ host: "127.0.0.1", port: s.port, path: "/api/state", headers: { host } }, r => { r.resume(); resolve(r.statusCode!); }).on("error", reject).end();
+    });
+    expect(await withHost("evil.example")).toBe(403);
+    expect(await withHost(`evil.example:${s.port}`)).toBe(403);
+    expect(await withHost(`127.0.0.1:${s.port}`)).toBe(200);
+    expect(await withHost(`localhost:${s.port}`)).toBe(200);
   });
 
   it("binds only to 127.0.0.1", async () => {

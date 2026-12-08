@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { createCheckpoint } from "../core/checkpoint.js";
+import { createCheckpoint, sealCheckpoint } from "../core/checkpoint.js";
 import { countCall, loadState, recordRun, updateState, type TaskType } from "../core/state.js";
 import { applyError } from "../router/limits.js";
+import { clearDetectCache } from "../workers/registry.js";
 import { choose, keyOf, type Choice } from "../router/router.js";
 import type { RunResult } from "../workers/types.js";
 import { clip, type ToolContext } from "./context.js";
@@ -29,6 +30,8 @@ export function settle(ctx: ToolContext, id: string, choice: Pick<Choice, "worke
   if (!r.ok) {
     const err = r.error ?? { kind: "other" as const, message: "bilinmeyen hata" };
     const until = applyError(choice.key, err, ctx.now());
+    // Login/install trouble is not rested; re-detect next time so a fresh login is seen at once.
+    if (err.kind === "auth" || err.kind === "not_installed") clearDetectCache();
     if (until) ctx.emit({ kind: "worker_cooldown", from: choice.key, taskId: id, text: err.kind, meta: { until: until.toISOString(), kind: err.kind } });
     ctx.emit({ kind: "task_failed", from: choice.key, to: "claude", taskId: id, text: clip(err.message, 200), durationMs: r.durationMs });
     return null;
@@ -44,14 +47,17 @@ export function settle(ctx: ToolContext, id: string, choice: Pick<Choice, "worke
 
 export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutcome> {
   if (t.parent && !t.approved) {
-    const used = Object.values(loadState().tasks).filter(x => x.parent === t.parent).length;
-    if (used >= MAX_CALLS_PER_PARENT) {
+    const st = loadState();
+    const cap = st.limits.parentCalls ?? MAX_CALLS_PER_PARENT;
+    const used = Object.values(st.tasks).filter(x => x.parent === t.parent).length;
+    if (used >= cap) {
       ctx.emit({ kind: "needs_user", from: "claude", text: `"${t.parent}" için ${used} işçi çağrısı yapıldı; devam etmek için kullanıcı onayı gerekiyor.` });
-      return { needsUserApproval: true, mesaj: `Bu üst görev için ${MAX_CALLS_PER_PARENT} işçi çağrısı sınırına ulaşıldı. Devam etmeden önce kullanıcıya sor; onay verirse kullanici_onayladi: true ile tekrar çağır.` };
+      return { needsUserApproval: true, mesaj: `Bu üst görev için ${cap} işçi çağrısı sınırına ulaşıldı. Devam etmeden önce kullanıcıya sor; onay verirse kullanici_onayladi: true ile tekrar çağır.` };
     }
   }
   const infos = await ctx.detect();
   const id = randomUUID().slice(0, 8);
+  let ck: { ok: boolean; reason?: string } | null = null;
   const tried: string[] = [];
   let lastErr = "";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -70,7 +76,8 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     if (choice === "manual") return { durum: "manual" };
     if (!choice) return attempt === 0 ? { durum: "isci_yok", hata: "bu iş için müsait işçi yok" } : { durum: "hata", gorev_id: id, hata: lastErr };
     const adapter = ctx.adapter(choice.worker)!;
-    const ck = await createCheckpoint(ctx.cwd, id).catch(e => ({ ok: false as const, reason: String(e?.message ?? e) }));
+    // One undo point per task, taken before the first attempt: a retry must not swallow what a failed attempt left behind.
+    ck ??= await createCheckpoint(ctx.cwd, id).catch(e => ({ ok: false as const, reason: String(e?.message ?? e) }));
     const c = choice;
     updateState(s => { s.tasks[id] = { key: c.key, type: t.type, cwd: ctx.cwd, parent: t.parent, title: clip(t.title, 120) }; });
     ctx.emit({ kind: "task_assigned", from: "claude", to: c.key, taskId: id, text: clip(t.title, 200), meta: { reason: c.reason, type: t.type, checkpoint: ck.ok } });
@@ -78,6 +85,7 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     let r: RunResult;
     try { r = await adapter.run({ prompt: t.prompt, cwd: ctx.cwd, model: c.model }); }
     finally { ctx.busy.delete(c.key); }
+    if (ck.ok) await sealCheckpoint(ctx.cwd, id).catch(() => {});
     const out = settle(ctx, id, c, t.type, r, ck.ok);
     if (out) return out;
     tried.push(c.key);
