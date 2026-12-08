@@ -1,9 +1,9 @@
 import type { AgentId, OfisEvent } from "../../src/core/events.js";
 
 export type AgentStatus = "idle" | "working" | "thinking" | "asking" | "resting" | "absent" | "meeting";
-export interface AgentView { id: AgentId; label: string; status: AgentStatus; restUntil?: string; bubble?: { text: string; until: number }; lastTaskId?: string; note?: string }
+export interface AgentView { id: AgentId; label: string; status: AgentStatus; restUntil?: string; bubble?: { text: string; until: number }; lastTaskId?: string; note?: string; project?: string }
 export interface Packet { id: string; from: AgentId; to: AgentId; kind: "task" | "result" | "question" | "answer"; born: number }
-export interface TaskView { title: string; to: AgentId; status: string; files: string[]; durationMs?: number; score?: number; lastText?: string; reason?: string }
+export interface TaskView { title: string; to: AgentId; status: string; files: string[]; durationMs?: number; score?: number; lastText?: string; reason?: string; project?: string }
 export interface OfficeState {
   agents: Record<AgentId, AgentView>; packets: Packet[]; skillsUsed: Record<string, number>;
   activeSkill?: { name: string; until: number }; interns: AgentId[];
@@ -41,9 +41,9 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
 
   switch (e.kind) {
     case "task_assigned":
-      setStatus(e.to, "working"); agent(e.to)!.lastTaskId = e.taskId;
+      setStatus(e.to, "working"); Object.assign(agent(e.to)!, { lastTaskId: e.taskId, project: e.project });
       packet("task"); say("claude", `${labelFor(e.to!).split(" · ")[0]}: ${e.text}`);
-      if (e.taskId) s.tasks[e.taskId] = { title: e.text ?? "", to: e.to!, status: "çalışıyor", files: [], reason: e.meta?.reason as string | undefined };
+      if (e.taskId) s.tasks[e.taskId] = { title: e.text ?? "", to: e.to!, status: "çalışıyor", files: [], reason: e.meta?.reason as string | undefined, project: e.project };
       break;
     case "task_question":
       setStatus(e.from, "asking"); packet("question"); say(e.from, `❓ ${e.text}`);
@@ -54,11 +54,11 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
       if (task()) task()!.status = "çalışıyor";
       break;
     case "task_done":
-      setStatus(e.from, "idle"); packet("result"); say(e.from, "bitti ✓");
+      setStatus(e.from, "idle"); packet("result"); say(e.from, "bitti ✓"); if (agent(e.from)) delete agent(e.from)!.project;
       if (task()) Object.assign(task()!, { status: "bitti", files: e.files ?? [], durationMs: e.durationMs, lastText: e.text });
       break;
     case "task_failed":
-      setStatus(e.from, "idle"); say(e.from, "olmadı ✗");
+      setStatus(e.from, "idle"); say(e.from, "olmadı ✗"); if (agent(e.from)) delete agent(e.from)!.project;
       if (task()) Object.assign(task()!, { status: "hata", lastText: e.text });
       break;
     case "task_scored":
@@ -109,6 +109,30 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
     default: return prev;
   }
   return s;
+}
+
+// ---------- several projects, one office ----------
+// Limits, cooldowns and the roster belong to the user's accounts, not to one project: they show in every view.
+const ACCOUNT_WIDE = new Set(["worker_status", "worker_cooldown"]);
+
+/** Projects seen in the log, most recently active first. */
+export function projectsOf(events: OfisEvent[]): string[] {
+  const out: string[] = [];
+  for (let i = events.length - 1; i >= 0; i--) { const p = events[i].project; if (p && !out.includes(p)) out.push(p); }
+  return out;
+}
+
+/** Whether an event belongs in the view for `filter` (undefined = all projects). */
+export function visibleFor(e: OfisEvent, filter: string | undefined): boolean {
+  return !filter || e.project === filter || ACCOUNT_WIDE.has(e.kind);
+}
+
+/** Builds the office for one project (or all) from history: no packets, no bubbles. */
+export function replay(events: OfisEvent[], filter: string | undefined, now: number): OfficeState {
+  let s = initialState();
+  for (const e of events) if (visibleFor(e, filter)) s = reduce(s, e, now - 60_000);
+  s = tick({ ...s, packets: [] }, now);
+  return { ...s, project: filter };
 }
 
 /** Time-based expiry: bubbles, packets, active skill, finished rests. Returns prev when nothing changed. */

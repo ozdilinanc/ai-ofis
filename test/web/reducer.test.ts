@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reduce, tick, labelFor } from "../../web/src/reducer.js";
+import { initialState, reduce, tick, labelFor, projectsOf, visibleFor, replay } from "../../web/src/reducer.js";
 import type { OfisEvent } from "../../src/core/events.js";
 
 let n = 0;
@@ -137,5 +137,47 @@ describe("office reducer", () => {
     const s0 = initialState();
     expect(reduce(s0, ev({ kind: "checkpoint_restored" as any, from: "claude" }), T)).not.toBe(undefined);
     expect(reduce(s0, ev({ kind: "uydurma" as any }), T)).toBe(s0);
+  });
+});
+
+describe("several projects in one office", () => {
+  const a1 = () => ev({ kind: "task_assigned", from: "claude", to: "codex", taskId: "a1", text: "logo", project: "focus" });
+  const b1 = () => ev({ kind: "task_assigned", from: "claude", to: "gemini", taskId: "b1", text: "araştır", project: "blog" });
+
+  it("projectsOf: each project once, most recently active first", () => {
+    expect(projectsOf([a1(), b1(), ev({ kind: "tool_use", project: "focus" })])).toEqual(["focus", "blog"]);
+    expect(projectsOf([])).toEqual([]);
+  });
+
+  it("visibleFor: no filter shows all; a filter shows its project; account-wide worker events show everywhere", () => {
+    expect(visibleFor(a1(), undefined)).toBe(true);
+    expect(visibleFor(a1(), "focus")).toBe(true);
+    expect(visibleFor(b1(), "focus")).toBe(false);
+    expect(visibleFor(ev({ kind: "worker_cooldown", from: "codex", project: "blog" }), "focus")).toBe(true);
+    expect(visibleFor(ev({ kind: "worker_status", from: "codex", project: "blog", text: "müsait" }), "focus")).toBe(true);
+  });
+
+  it("a working agent knows which project it works for, until the task ends", () => {
+    let s = reduce(initialState(), a1(), T);
+    expect(s.agents.codex.project).toBe("focus");
+    expect(s.tasks.a1.project).toBe("focus");
+    s = reduce(s, ev({ kind: "task_done", from: "codex", to: "claude", taskId: "a1", project: "focus" }), T);
+    expect(s.agents.codex.project).toBeUndefined();
+  });
+
+  it("replay with a filter: only that project's tasks, no packets or bubbles from history", () => {
+    const s = replay([a1(), b1()], "blog", T);
+    expect(Object.keys(s.tasks)).toEqual(["b1"]);
+    expect(s.agents.gemini.status).toBe("working");
+    expect(s.agents.codex).toBeUndefined();
+    expect(s.packets).toEqual([]);
+    expect(s.agents.claude.bubble).toBeUndefined();
+    expect(s.project).toBe("blog");
+  });
+
+  it("replay without a filter: everything, and no single project name in the header", () => {
+    const s = replay([a1(), b1()], undefined, T);
+    expect(Object.keys(s.tasks).sort()).toEqual(["a1", "b1"]);
+    expect(s.project).toBeUndefined();
   });
 });

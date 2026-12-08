@@ -74,6 +74,8 @@ Claude ile her zamanki gibi konuş. Örnekler:
 
 Her oturumun başında lider ofisin adresini bir kez söyler (genelde `http://127.0.0.1:4777`). Tarayıcıda ya da Claude uygulamasının tarayıcı panelinde aç. Bir karakterin isim etiketine tıklayınca o işçinin görevleri, puanları ve ürettiği dosyalar açılır.
 
+Birden fazla projede çalışıyorsan hepsi aynı ofisi paylaşır. Sol üstteki seçiciden “Tüm projeler”i ya da tek bir projeyi seçebilirsin; tüm projeler görünümünde çalışan işçinin etiketinde hangi projede olduğu yazar. Limitler ve puanlar hesaplarına ait olduğu için bütün projelerde ortaktır.
+
 Ofis yalnızca senin bilgisayarında, `127.0.0.1` üzerinde çalışır; dışarıya açık değildir.
 
 ### Geri alma

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { OfisEvent } from "../../src/core/events.js";
-import { initialState, reduce, tick, type OfficeState, type AgentStatus } from "./reducer.js";
+import { initialState, projectsOf, reduce, replay, tick, visibleFor, type OfficeState, type AgentStatus } from "./reducer.js";
 import { createCharacter } from "./scene/character.js";
 import { poseFor } from "./scene/pose.js";
 import { appearanceFor, deskSpot } from "./scene/layout.js";
@@ -58,7 +58,7 @@ function makeActor(id: string, label: string): Actor {
   ch.group.userData.agentId = id;
   ch.group.traverse(o => (o.userData.agentId = id));
   scene.add(ch.group);
-  const tag = el("tag", label); tag.style.background = look.color;
+  const tag = el("tag", label); tag.style.background = look.color; tag.dataset.label = label;
   tag.tabIndex = 0; tag.setAttribute("role", "button"); tag.setAttribute("aria-label", `${label} ayrıntıları`);
   tag.addEventListener("click", () => select(id));
   tag.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(id); } });
@@ -99,6 +99,19 @@ const seenPackets = new Set<string>();
 let state = initialState();
 let selected: string | null = null;
 let live = false;
+// Several projects share one office: the log is kept here and the view is rebuilt for the picked project.
+const MAX_EVENTS = 2000;
+const events: OfisEvent[] = [];
+let projects: string[] = [];
+let filter: string | undefined = localStorage.getItem("ofis.proje") || undefined;
+const hud = () => renderHud(hudEl, state, live, { projects, filter, onPick: pickProject });
+
+function pickProject(p: string | undefined) {
+  filter = p;
+  if (p) localStorage.setItem("ofis.proje", p); else localStorage.removeItem("ofis.proje");
+  state = replay(events, filter, Date.now());
+  sync();
+}
 
 function select(id: string | null) { selected = id; renderDrawer(drawerEl, state, selected); }
 drawerEl.addEventListener("click", e => { if ((e.target as HTMLElement).closest(".close")) select(null); });
@@ -140,29 +153,43 @@ function sync() {
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.16), new THREE.MeshBasicMaterial({ color: PACKET_COLOR[p.kind] }));
     scene.add(m); flying.push({ mesh: m, from: p.from, to: p.to, born: performance.now() });
   }
-  renderHud(hudEl, state, live);
+  // in the all-projects view a working agent shows which project it works for
+  const showProject = !filter && projects.length > 1;
+  for (const [id, a] of actors) {
+    const p = showProject ? state.agents[id]?.project : undefined;
+    if ((a.tag.dataset.project ?? "") === (p ?? "")) continue;
+    if (p) { const small = document.createElement("small"); small.textContent = p; a.tag.replaceChildren(a.tag.dataset.label ?? "", small); a.tag.dataset.project = p; }
+    else { a.tag.textContent = a.tag.dataset.label ?? ""; delete a.tag.dataset.project; }
+    a.tag.classList.toggle("with-project", !!p);
+  }
+  hud();
   if (selected) renderDrawer(drawerEl, state, selected);
 }
 
-function apply(e: OfisEvent) { state = reduce(state, e, Date.now()); sync(); }
+function apply(e: OfisEvent) {
+  events.push(e); if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+  projects = projectsOf(events);
+  if (visibleFor(e, filter)) state = { ...reduce(state, e, Date.now()), project: filter };
+  sync();
+}
 
 // ---------- data ----------
 async function boot() {
   makeActor("claude", state.agents.claude.label); layoutDesks(state);
   try {
     const evs: OfisEvent[] = await (await fetch("./api/events?limit=500")).json();
-    const t0 = Date.now() - 60_000; // history: no bubbles or packets replayed
-    for (const e of evs) state = reduce(state, e, t0);
-    state = { ...state, packets: [] };
+    events.push(...evs.slice(-MAX_EVENTS));
+    projects = projectsOf(events);
+    state = replay(events, filter, Date.now());   // history: no bubbles or packets replayed
   } catch { /* server not reachable yet: stream will retry */ }
   sync();
   connect(1000);
 }
 function connect(delay: number) {
   const es = new EventSource("./api/stream");
-  es.onopen = () => { live = true; renderHud(hudEl, state, live); delay = 1000; };
+  es.onopen = () => { live = true; hud(); delay = 1000; };
   es.onmessage = m => { try { apply(JSON.parse(m.data)); } catch { /* ignore */ } };
-  es.onerror = () => { live = false; renderHud(hudEl, state, live); es.close(); setTimeout(() => connect(Math.min(delay * 2, 15_000)), delay); };
+  es.onerror = () => { live = false; hud(); es.close(); setTimeout(() => connect(Math.min(delay * 2, 15_000)), delay); };
 }
 
 // ---------- picking ----------
@@ -189,7 +216,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime, now = performance.now();
   const next = tick(state, Date.now());
-  if (next !== state) { state = next; renderHud(hudEl, state, live); if (selected) renderDrawer(drawerEl, state, selected); }
+  if (next !== state) { state = next; hud(); if (selected) renderDrawer(drawerEl, state, selected); }
 
   if (!reduceMotion && now > pausedUntil) { orbitAngle += dt * 0.04; placeCamera(); }
 
