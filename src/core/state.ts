@@ -4,14 +4,18 @@ import { ofisHome } from "./paths.js";
 
 export type TaskType = "image" | "code" | "review" | "long_read" | "research" | "writing" | "other";
 export interface ModelStats { runs: number; scored: number; scoreSum: number; failures: number; totalMs: number }
-export interface TaskRecord { key: string; type: TaskType; sessionId?: string; cwd: string; parent?: string; title?: string }
+export interface TaskRecord {
+  key: string; type: TaskType; sessionId?: string; cwd: string; parent?: string; title?: string;
+  /** When the worker started and returned (ISO); tells which tasks ran at the same time. */
+  startedAt?: string; endedAt?: string;
+}
 export interface OfisState {
   stats: Record<string, Partial<Record<TaskType, ModelStats>>>;
   cooldownUntil: Record<string, string>;
   cooldownCount: Record<string, { n: number; since: string }>;
   tasks: Record<string, TaskRecord>;
   daily: { date: string; calls: Record<string, number> };
-  limits: { dailyCalls: Record<string, number>; parentCalls?: number };
+  limits: { dailyCalls: Record<string, number>; parentCalls?: number; parallel?: Record<string, number> };
 }
 
 const stateFile = () => join(ofisHome(), "state.json");

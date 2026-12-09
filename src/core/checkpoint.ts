@@ -82,11 +82,22 @@ export interface RestoreResult { restored: string[]; removed: string[]; skipped:
  * and a file someone changed again after the worker is left alone (listed in `skipped`).
  * Without a seal (task never returned), the whole worktree goes back to the pre-task snapshot.
  */
-export async function restoreCheckpoint(cwd: string, taskId: string): Promise<RestoreResult> {
+export async function restoreCheckpoint(cwd: string, taskId: string, opts: { others?: string[] } = {}): Promise<RestoreResult> {
   const root = await topLevel(cwd);
   if (!root) throw new Error("git deposu değil");
   const before = await git(root, ["rev-parse", "--verify", refName(taskId)]);
   const sealed = await runProcess("git", ["rev-parse", "--verify", "-q", afterRef(taskId)], { cwd: root, timeoutMs: 30_000 });
+
+  // Tasks that ran at the same time in this repo: their changes sit inside this task's snapshots too.
+  const foreign = new Set<string>();
+  for (const o of opts.others ?? []) {
+    const ob = await runProcess("git", ["rev-parse", "--verify", "-q", refName(o)], { cwd: root, timeoutMs: 30_000 });
+    if (ob.code !== 0) continue;   // no undo point (not a git task): nothing of its own to protect
+    const oa = await runProcess("git", ["rev-parse", "--verify", "-q", afterRef(o)], { cwd: root, timeoutMs: 30_000 });
+    if (oa.code !== 0) throw new Error(`aynı anda çalışan ${o} görevi bitmeden bu görev geri alınamaz`);
+    for (const p of split0(await gitRaw(root, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", ob.stdout.trim(), oa.stdout.trim()]))) foreign.add(p);
+  }
+  if (sealed.code !== 0 && opts.others?.length) throw new Error("görev hiç bitmemiş ve aynı anda başka işler de çalışmış; tüm klasörü geri almak onların işini de silerdi");
 
   if (sealed.code !== 0) {
     const snap = await blobs(root, before);
@@ -108,7 +119,7 @@ export async function restoreCheckpoint(cwd: string, taskId: string): Promise<Re
 
   const restored: string[] = [], removed: string[] = [], skipped: string[] = [];
   for (const p of changed.sort()) {
-    if (current.get(p) !== a.get(p)) { skipped.push(p); continue; }  // changed again since the worker finished
+    if (current.get(p) !== a.get(p) || foreign.has(p)) { skipped.push(p); continue; }  // changed again later, or another task's file
     (b.has(p) ? restored : removed).push(p);
   }
   removeFiles(root, removed);

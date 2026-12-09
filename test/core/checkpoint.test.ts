@@ -134,3 +134,31 @@ describe("checkpoints", () => {
     expect(git(d, "diff", "--cached", "--name-only")).toBe(idx);
   });
 });
+
+// Two workers at once in one repo: undoing one must not undo the other's files.
+describe("checkpoints with tasks that ran at the same time", () => {
+  it("files the other task changed are left alone (listed as skipped)", async () => {
+    const d = repo();
+    await createCheckpoint(d, "A");
+    await createCheckpoint(d, "B");
+    writeFileSync(join(d, "b.txt"), "B işçisi\n");
+    await sealCheckpoint(d, "B");                     // B finishes first
+    writeFileSync(join(d, "a.txt"), "A işçisi\n");
+    await sealCheckpoint(d, "A");
+    const r = await restoreCheckpoint(d, "A", { others: ["B"] });
+    expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("A\n");
+    expect(readFileSync(join(d, "b.txt"), "utf8")).toBe("B işçisi\n");
+    expect(r.restored).toEqual(["a.txt"]);
+    expect(r.skipped).toEqual(["b.txt"]);
+  });
+
+  it("refuses while a task that ran at the same time has not finished", async () => {
+    const d = repo();
+    await createCheckpoint(d, "A");
+    await createCheckpoint(d, "B");                   // B never sealed: still running
+    writeFileSync(join(d, "a.txt"), "A işçisi\n");
+    await sealCheckpoint(d, "A");
+    await expect(restoreCheckpoint(d, "A", { others: ["B"] })).rejects.toThrow(/bitmeden/);
+    expect(readFileSync(join(d, "a.txt"), "utf8")).toBe("A işçisi\n");
+  });
+});

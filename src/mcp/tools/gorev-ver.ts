@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { loadState } from "../../core/state.js";
 import { sealCheckpoint } from "../../core/checkpoint.js";
-import { clip, reply, type ToolContext } from "../context.js";
+import { clip, reply, type Job, type ToolContext } from "../context.js";
 import { runTask, settle, type TaskOutcome } from "../run-task.js";
 
 export const TASK_TYPES = ["image", "code", "review", "long_read", "research", "writing", "other"] as const;
@@ -29,10 +30,50 @@ export function registerGorevVer(server: McpServer, ctx: ToolContext) {
       model: z.string().optional(),
       ust_gorev: z.string().optional().describe("Aynı büyük işin parçalarını gruplamak için kısa bir ad"),
       kullanici_onayladi: z.boolean().optional().describe("Kullanıcı ek çağrılara onay verdiyse true"),
+      bekle: z.boolean().optional().describe("false: iş arka planda başlar, araç hemen döner (gorev_id ile); sonucu gorev_sonuclari ile alırsın. Birbirinden bağımsız birden çok işi aynı anda dağıtmak için kullan. Varsayılan true: işçi bitene kadar bekler."),
     },
   }, async a => {
-    const o = await runTask(ctx, { prompt: a.gorev, title: a.gorev, type: a.gorev_turu, size: a.boyut, worker: a.isci, model: a.model, parent: a.ust_gorev, approved: a.kullanici_onayladi });
+    const input = { prompt: a.gorev, title: a.gorev, type: a.gorev_turu, size: a.boyut, worker: a.isci, model: a.model, parent: a.ust_gorev, approved: a.kullanici_onayladi };
+    if (a.bekle === false) {
+      const id = randomUUID().slice(0, 8);
+      const job: Job = { id, title: clip(a.gorev, 120), started: Date.now(), done: false, delivered: false, promise: Promise.resolve() };
+      job.promise = runTask(ctx, { ...input, id })
+        .catch((e: any): TaskOutcome => ({ durum: "hata", gorev_id: id, hata: String(e?.message ?? e) }))
+        .then(o => { job.outcome = { gorev_id: id, baslik: job.title, ...o, aciklama: describeOutcome(o) }; job.done = true; });
+      ctx.jobs.set(id, job);
+      return reply(`Görev arka planda başladı (${id}). Başka işler verebilir ya da kendi işine bakabilirsin; sonucu gorev_sonuclari ile al.`, { durum: "calisiyor", gorev_id: id });
+    }
+    const o = await runTask(ctx, input);
     return reply(describeOutcome(o), o as Record<string, unknown>);
+  });
+
+  server.registerTool("gorev_sonuclari", {
+    description: "Arka planda (bekle: false) verdiğin görevlerin sonuçlarını al. Biten görevler bir kez döner; hâlâ çalışanlar ayrı listelenir. Varsayılan olarak en az biri bitene kadar bekler (bekle_sn kadar).",
+    inputSchema: {
+      gorev_idler: z.array(z.string()).optional().describe("Yalnızca bu görevler; vermezsen henüz sonucu alınmamış hepsi"),
+      bekle_sn: z.number().min(0).max(600).optional().describe("Hiçbiri bitmemişse en fazla kaç saniye beklensin (varsayılan 120, 0 = hiç bekleme)"),
+      hepsini_bekle: z.boolean().optional().describe("true: tek biri değil, hepsi bitene kadar bekle"),
+    },
+  }, async a => {
+    const targets = [...ctx.jobs.values()].filter(j => !j.delivered && (!a.gorev_idler || a.gorev_idler.includes(j.id)));
+    const waitMs = (a.bekle_sn ?? 120) * 1000;
+    const pending = targets.filter(j => !j.done);
+    if (pending.length && waitMs > 0 && (a.hepsini_bekle || pending.length === targets.length)) {
+      const all = a.hepsini_bekle ? Promise.all(pending.map(j => j.promise)) : Promise.race(pending.map(j => j.promise));
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([all, new Promise(r => { timer = setTimeout(r, waitMs); })]);
+      clearTimeout(timer);
+    }
+    const tasks = loadState().tasks;
+    const bitenler = targets.filter(j => j.done).map(j => { j.delivered = true; return j.outcome!; });
+    const devam_edenler = targets.filter(j => !j.done).map(j => ({
+      gorev_id: j.id, baslik: j.title, isci: tasks[j.id]?.key ?? "başlıyor (işçi seçiliyor ya da sırada bekliyor)", sure_sn: Math.round((Date.now() - j.started) / 1000),
+    }));
+    const text = [
+      bitenler.length ? `Biten ${bitenler.length} görev:\n${bitenler.map(o => `• ${o.gorev_id} ${o.baslik}: ${o.aciklama}`).join("\n")}` : "Yeni biten görev yok.",
+      devam_edenler.length ? `Süren ${devam_edenler.length} görev: ${devam_edenler.map(d => `${d.gorev_id} (${d.isci}, ${d.sure_sn} sn)`).join(", ")}` : "",
+    ].filter(Boolean).join("\n");
+    return reply(text, { bitenler, devam_edenler });
   });
 
   server.registerTool("soruyu_cevapla", {

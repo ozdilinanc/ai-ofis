@@ -8,12 +8,24 @@ export interface ToolContext {
   rng: () => number; now: () => Date;
   /** Keys currently running a task in this server process. */
   busy: Set<string>;
+  /** Tasks running per worker right now (for the per-worker parallel cap). */
+  running: Map<string, number>;
+  /** Resolves the next time a running task ends and frees its worker's slot. */
+  slotFreed(): Promise<void>;
+  /** Background tasks (gorev_ver bekle: false), by task id. */
+  jobs: Map<string, Job>;
   detect(): Promise<WorkerInfo[]>;
   emit(e: Omit<OfisEvent, "id" | "ts" | "session" | "project" | "projectPath">): OfisEvent;
   adapter(id: string): WorkerAdapter | undefined;
 }
 
-export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "adapter" | "busy">> = {}): ToolContext {
+export interface Job {
+  id: string; title: string; started: number; done: boolean; delivered: boolean;
+  promise: Promise<unknown>; outcome?: Record<string, unknown>;
+}
+
+export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "adapter" | "busy" | "running" | "slotFreed" | "jobs">> = {}): ToolContext {
+  let waiters: (() => void)[] = [];
   const cwd = p.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   const ref = projectRef(cwd);
   const ctx: ToolContext = {
@@ -22,6 +34,9 @@ export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "ad
     project: p.project ?? ref.project,
     cwd, rng: p.rng ?? Math.random, now: p.now ?? (() => new Date()),
     busy: new Set(),
+    running: new Map(),
+    slotFreed: () => new Promise<void>(r => waiters.push(r)),
+    jobs: new Map(),
     async detect() {
       if (cache && Date.now() - cache.at < 60_000) return cache.infos;
       const infos = await Promise.all(ctx.adapters.map(a => a.detect().catch(e =>
@@ -33,6 +48,9 @@ export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "ad
     adapter: id => ctx.adapters.find(a => a.id === id),
   };
   let cache: { at: number; infos: WorkerInfo[] } | null = null;
+  // Wake everyone waiting for a slot whenever the running counts go down.
+  const set = ctx.running.set.bind(ctx.running);
+  ctx.running.set = (k, v) => { const before = ctx.running.get(k) ?? 0; set(k, v); if (v < before) { const w = waiters; waiters = []; w.forEach(f => f()); } return ctx.running; };
   return ctx;
 }
 

@@ -49,7 +49,7 @@ describe("leader tools", () => {
   it("lists all tools", async () => {
     const { client } = await connect([]);
     const names = (await client.listTools()).tools.map(t => t.name).sort();
-    expect(names).toEqual(["ekip_durumu", "geri_al", "gorev_ver", "gorsel_uret", "limit_ayarla", "puanla", "soruyu_cevapla", "toplanti"]);
+    expect(names).toEqual(["ekip_durumu", "geri_al", "gorev_sonuclari", "gorev_ver", "gorsel_uret", "limit_ayarla", "puanla", "soruyu_cevapla", "toplanti"]);
   });
 
   it("limit_ayarla changes a worker's daily cap (shown by ekip_durumu)", async () => {
@@ -225,6 +225,38 @@ describe("leader tools", () => {
     expect(kinds().at(-1)).toBe("checkpoint_restored");
   });
 
+  it("geri_al on one of two tasks that ran together leaves the other task's file alone", async () => {
+    const g = gate();
+    const codex = fake("codex", async req => { await g.p; writeFileSync(join(req.cwd, "a.txt"), "codex\n"); return { text: "a" }; });
+    const gem = fake("gemini", async req => { writeFileSync(join(req.cwd, "gemini.txt"), "gemini\n"); return { text: "g" }; });
+    const { call } = await connect([codex, gem]);
+    const c = await call("gorev_ver", { gorev: "a", gorev_turu: "code", isci: "codex", bekle: false });
+    await until(() => codex.calls.length === 1);
+    await call("gorev_ver", { gorev: "g", gorev_turu: "code", isci: "gemini" });   // runs and ends while codex still works
+    g.open();
+    await call("gorev_sonuclari", { bekle_sn: 10, hepsini_bekle: true });
+    const r = await call("geri_al", { gorev_id: c.gorev_id });
+    expect(r.durum).toBe("tamam");
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A\n");
+    expect(readFileSync(join(cwd, "gemini.txt"), "utf8")).toBe("gemini\n");
+    expect(r.atlanan).toContain("gemini.txt");
+  });
+
+  it("geri_al refuses while a task that ran at the same time is still running", async () => {
+    const g = gate();
+    const codex = fake("codex", req => { writeFileSync(join(req.cwd, "a.txt"), "codex\n"); return { text: "a" }; });
+    const gem = fake("gemini", async () => { await g.p; return { text: "g" }; });
+    const { call } = await connect([codex, gem]);
+    await call("gorev_ver", { gorev: "uzun", gorev_turu: "code", isci: "gemini", bekle: false });
+    await until(() => gem.calls.length === 1);
+    const c = await call("gorev_ver", { gorev: "kısa", gorev_turu: "code", isci: "codex" });
+    const r = await call("geri_al", { gorev_id: c.gorev_id });
+    expect(r.durum).toBe("hata");
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("codex\n");
+    g.open();
+    await call("gorev_sonuclari", { bekle_sn: 10, hepsini_bekle: true });
+  });
+
   it("geri_al also undoes what a failed first attempt left behind (one undo point per task)", async () => {
     const codex = fake("codex", req => { writeFileSync(join(req.cwd, "yarim.txt"), "yarım\n"); return { ok: false, error: { kind: "rate_limit", message: "429" } }; });
     const gem = fake("gemini", () => ({ text: "bitti" }));
@@ -264,5 +296,82 @@ describe("leader tools", () => {
     const { call } = await connect([fake("codex", () => ({ text: "y".repeat(5000) }))]);
     const r = await call("gorev_ver", { gorev: "x", gorev_turu: "code" });
     expect(r.ozet.length).toBeLessThanOrEqual(1500);
+  });
+});
+
+
+// Background tasks: the leader hands out work without waiting, so several workers run at once.
+function gate() { let open!: () => void; const p = new Promise<void>(r => (open = r)); return { p, open }; }
+const tick = () => new Promise(r => setTimeout(r, 20));
+/** Waits until cond() holds (workers start after a git check, which is slow on Windows). */
+async function until(cond: () => boolean, ms = 8000) { const end = Date.now() + ms; while (!cond() && Date.now() < end) await tick(); }
+
+describe("background tasks", () => {
+  it("bekle: false returns at once; gorev_sonuclari reports running, then the result once", async () => {
+    const g = gate();
+    const codex = fake("codex", async () => { await g.p; return { text: "bitti işte" }; });
+    const { call } = await connect([codex]);
+    const r = await call("gorev_ver", { gorev: "uzun iş", gorev_turu: "code", bekle: false });
+    expect(r).toMatchObject({ durum: "calisiyor" });
+    const id = r.gorev_id;
+    await tick();
+    const mid = await call("gorev_sonuclari", { bekle_sn: 0 });
+    expect(mid.bitenler).toEqual([]);
+    expect(mid.devam_edenler).toEqual([expect.objectContaining({ gorev_id: id, baslik: "uzun iş" })]);
+    g.open();
+    const done = await call("gorev_sonuclari", { bekle_sn: 5 });
+    expect(done.bitenler).toEqual([expect.objectContaining({ durum: "bitti", gorev_id: id, ozet: "bitti işte" })]);
+    expect(done.devam_edenler).toEqual([]);
+    expect((await call("gorev_sonuclari", { bekle_sn: 0 })).bitenler).toEqual([]);
+  });
+
+  it("two background tasks for different workers run at the same time", async () => {
+    const g = gate(); const started: string[] = [];
+    const codex = fake("codex", async () => { started.push("codex"); await g.p; return { text: "c" }; });
+    const gem = fake("gemini", async () => { started.push("gemini"); await g.p; return { text: "g" }; });
+    const { call } = await connect([codex, gem]);
+    await call("gorev_ver", { gorev: "kod", gorev_turu: "code", isci: "codex", bekle: false });
+    await call("gorev_ver", { gorev: "oku", gorev_turu: "long_read", isci: "gemini", bekle: false });
+    await until(() => started.length === 2);
+    expect(started.sort()).toEqual(["codex", "gemini"]);
+    g.open();
+    const r = await call("gorev_sonuclari", { bekle_sn: 5, hepsini_bekle: true });
+    expect(r.bitenler).toHaveLength(2);
+  });
+
+  it("per-worker parallel cap: with paralel 1 the second Codex task waits for the first", async () => {
+    let now = 0, max = 0; const g = gate();
+    const codex = fake("codex", async () => { now++; max = Math.max(max, now); await g.p; await tick(); now--; return { text: "ok" }; });
+    const { call } = await connect([codex]);
+    await call("limit_ayarla", { isci: "codex", paralel: 1 });
+    await call("gorev_ver", { gorev: "1", gorev_turu: "code", bekle: false });
+    await call("gorev_ver", { gorev: "2", gorev_turu: "code", bekle: false });
+    await until(() => codex.calls.length >= 1);
+    await new Promise(r => setTimeout(r, 1500));   // time enough for a second start, if the cap let it through
+    expect(codex.calls).toHaveLength(1);
+    g.open();
+    const r = await call("gorev_sonuclari", { bekle_sn: 5, hepsini_bekle: true });
+    expect(r.bitenler).toHaveLength(2);
+    expect(max).toBe(1);
+  });
+
+  it("default cap lets two tasks of one worker run together", async () => {
+    let now = 0, max = 0; const g = gate();
+    const codex = fake("codex", async () => { now++; max = Math.max(max, now); await g.p; now--; return { text: "ok" }; });
+    const { call } = await connect([codex]);
+    await call("gorev_ver", { gorev: "1", gorev_turu: "code", bekle: false });
+    await call("gorev_ver", { gorev: "2", gorev_turu: "code", bekle: false });
+    await until(() => now === 2);
+    g.open();
+    await call("gorev_sonuclari", { bekle_sn: 5, hepsini_bekle: true });
+    expect(max).toBe(2);
+  });
+
+  it("a worker's question comes back through gorev_sonuclari", async () => {
+    const codex = fake("codex", () => ({ sessionId: "s1", text: "dur", question: "hangi renk?" }));
+    const { call } = await connect([codex]);
+    const r = await call("gorev_ver", { gorev: "çiz", gorev_turu: "code", bekle: false });
+    const out = await call("gorev_sonuclari", { bekle_sn: 5 });
+    expect(out.bitenler).toEqual([expect.objectContaining({ durum: "soru", gorev_id: r.gorev_id, soru: "hangi renk?" })]);
   });
 });

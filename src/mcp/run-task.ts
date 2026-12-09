@@ -8,11 +8,16 @@ import type { RunResult } from "../workers/types.js";
 import { clip, type ToolContext } from "./context.js";
 
 export const MAX_CALLS_PER_PARENT = 5;
+/** Tasks one worker may run at the same time unless limit_ayarla says otherwise (protects the plan's rate limits). */
+export const DEFAULT_PARALLEL = 2;
+const capOf = (worker: string) => loadState().limits.parallel?.[worker] ?? DEFAULT_PARALLEL;
 const SUMMARY_MAX = 1500;
 
 export interface TaskInput {
   prompt: string; title: string; type: TaskType; size?: TaskSize;
   worker?: string; model?: string; parent?: string; approved?: boolean; outputPath?: string;
+  /** Set by the caller for background tasks, so the id is known before the task starts. */
+  id?: string;
 }
 
 export type TaskOutcome =
@@ -56,7 +61,8 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     }
   }
   const infos = await ctx.detect();
-  const id = randomUUID().slice(0, 8);
+  const id = t.id ?? randomUUID().slice(0, 8);
+  const hasSlot = (worker: string) => (ctx.running.get(worker) ?? 0) < capOf(worker);
   let ck: { ok: boolean; reason?: string } | null = null;
   const tried: string[] = [];
   let lastErr = "";
@@ -65,6 +71,7 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
     if (t.worker && attempt === 0) {
       const info = infos.find(i => i.id === t.worker);
       if (!info?.available) return { durum: "isci_yok", hata: `${t.worker} kullanılamıyor: ${info?.reason ?? "tanınmıyor"}` };
+      while (!hasSlot(t.worker)) await ctx.slotFreed();   // the named worker is at its parallel cap: wait in line
       if (info.textOnly && !TEXT_ONLY_TYPES.has(t.type))
         return { durum: "isci_yok", hata: `${t.worker} sadece API: proje dosyalarını göremez ve değiştiremez; ona yalnızca araştırma ve görsel işi verilebilir` };
       choice = t.model
@@ -73,21 +80,36 @@ export async function runTask(ctx: ToolContext, t: TaskInput): Promise<TaskOutco
       if (choice && choice !== "manual") choice = { ...choice, reason: "lider özellikle istedi" };
       else return { durum: "isci_yok", hata: `${t.worker} şu an müsait değil (limit dinlenmesinde ya da bu işi yapamıyor)` };
     } else {
-      choice = choose(t.type, infos, loadState(), { size: t.size ?? "normal", exclude: tried, rng: ctx.rng, now: ctx.now() });
+      const opts = () => ({ size: t.size ?? "normal" as const, exclude: tried, rng: ctx.rng, now: ctx.now() });
+      choice = choose(t.type, infos.filter(i => hasSlot(i.id)), loadState(), opts());
+      // Everyone who could do it is at their parallel cap: wait for a slot instead of giving up.
+      const real = (c: Choice | "manual" | null): c is Choice => !!c && c !== "manual";
+      while (!real(choice) && real(choose(t.type, infos, loadState(), opts()))) {
+        await ctx.slotFreed();
+        choice = choose(t.type, infos.filter(i => hasSlot(i.id)), loadState(), opts());
+      }
     }
     if (choice === "manual") return { durum: "manual" };
     if (!choice) return attempt === 0 ? { durum: "isci_yok", hata: "bu iş için müsait işçi yok" } : { durum: "hata", gorev_id: id, hata: lastErr };
     const adapter = ctx.adapter(choice.worker)!;
+    const w = choice.worker;
+    ctx.running.set(w, (ctx.running.get(w) ?? 0) + 1);   // taken at once (no await since choosing), so two tasks cannot both see a free slot
     // One undo point per task, taken before the first attempt: a retry must not swallow what a failed attempt left behind.
-    ck ??= await createCheckpoint(ctx.cwd, id).catch(e => ({ ok: false as const, reason: String(e?.message ?? e) }));
     const c = choice;
-    updateState(s => { s.tasks[id] = { key: c.key, type: t.type, cwd: ctx.cwd, parent: t.parent, title: clip(t.title, 120) }; });
-    ctx.emit({ kind: "task_assigned", from: "claude", to: c.key, taskId: id, text: clip(t.title, 200), meta: { reason: c.reason, type: t.type, checkpoint: ck.ok } });
-    ctx.busy.add(c.key);
     let r: RunResult;
-    try { r = await adapter.run({ prompt: t.prompt, cwd: ctx.cwd, model: c.model, outputPath: t.outputPath }); }
-    finally { ctx.busy.delete(c.key); }
-    if (ck.ok) await sealCheckpoint(ctx.cwd, id).catch(() => {});
+    try {
+      // Recorded before the snapshot, with wall-clock time: undo compares these windows across tasks (first attempt's start is kept).
+      const now = new Date().toISOString();
+      updateState(s => { s.tasks[id] = { key: c.key, type: t.type, cwd: ctx.cwd, parent: t.parent, title: clip(t.title, 120), startedAt: s.tasks[id]?.startedAt ?? now }; });
+      ck ??= await createCheckpoint(ctx.cwd, id).catch(e => ({ ok: false as const, reason: String(e?.message ?? e) }));
+      ctx.emit({ kind: "task_assigned", from: "claude", to: c.key, taskId: id, text: clip(t.title, 200), meta: { reason: c.reason, type: t.type, checkpoint: ck.ok } });
+      ctx.busy.add(c.key);
+      try { r = await adapter.run({ prompt: t.prompt, cwd: ctx.cwd, model: c.model, outputPath: t.outputPath }); }
+      finally { ctx.busy.delete(c.key); }
+      if (ck.ok) await sealCheckpoint(ctx.cwd, id).catch(() => {});
+      const endedAt = new Date().toISOString();
+      updateState(s => { if (s.tasks[id]) s.tasks[id].endedAt = endedAt; });
+    } finally { ctx.running.set(w, Math.max(0, (ctx.running.get(w) ?? 1) - 1)); }
     const out = settle(ctx, id, c, t.type, r, ck.ok);
     if (out) return out;
     tried.push(c.key);
