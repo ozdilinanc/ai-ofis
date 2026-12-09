@@ -1,17 +1,5 @@
 import type { Accessory } from "./character.js";
 
-export const LEADER_Z = -3.2;
-
-/** Leader at the back centre; workers on an arc in front of the leader, spaced at least ~2.3 units apart. */
-export function deskSpot(i: number, n: number, lead: boolean): { x: number; z: number; rotY: number } {
-  if (lead) return { x: 0, z: LEADER_Z, rotY: 0 };
-  const spread = n === 1 ? 0 : Math.min(150, 40 * (n - 1)) * Math.PI / 180;
-  const step = n === 1 ? 0 : spread / (n - 1);
-  const r = n === 1 ? 4.4 : Math.max(4.4, 1.15 / Math.sin(step / 2));
-  const a = -spread / 2 + step * i;
-  return { x: Math.sin(a) * r, z: LEADER_Z + Math.cos(a) * r, rotY: a * 0.5 };
-}
-
 const BRAND: Record<string, { color: string; accessory: Accessory }> = {
   claude: { color: "#d97757", accessory: "crown" },
   codex: { color: "#10a37f", accessory: "headphones" },

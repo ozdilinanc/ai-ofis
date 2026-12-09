@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { poseFor } from "../../web/src/scene/pose.js";
+import { poseFor, activityPose } from "../../web/src/scene/pose.js";
 
 const times = [0, 0.4, 1.1, 2.7, 5];
 describe("poseFor", () => {
@@ -32,5 +32,26 @@ describe("poseFor", () => {
   });
   it("done-happy: absent hides nothing here (caller hides), pose is neutral", () => {
     expect(poseFor("absent", 1)).toMatchObject({ bob: 0, armSwing: 0, zzz: false });
+  });
+});
+
+describe("activityPose", () => {
+  const span = (f: (t: number) => number) => { const v = Array.from({ length: 200 }, (_, i) => f(i / 20)); return Math.max(...v) - Math.min(...v); };
+  it("dart: the throwing arm moves through a big arc", () => {
+    expect(span(t => activityPose("dart", t).arms![1])).toBeGreaterThan(1.5);
+  });
+  it("chess, beanbag and couch sit down; couch sleeps", () => {
+    for (const a of ["chess", "bean", "couch"] as const) expect(activityPose(a, 1).sit).toBeGreaterThan(0);
+    expect(activityPose("couch", 1)).toMatchObject({ eyes: "closed", zzz: true });
+    expect(activityPose("chess", 1).zzz).toBe(false);
+  });
+  it("ping pong: arm swings with the ball, each player half a rally apart", () => {
+    expect(span(t => activityPose("pingA", t).arms![1])).toBeGreaterThan(0.8);
+    expect(activityPose("pingA", 0).arms![1]).not.toBeCloseTo(activityPose("pingB", 0).arms![1]);
+  });
+  it("arcade: both hands on the buttons", () => {
+    const p = activityPose("arcade", 1);
+    expect(p.arms![0]).toBeLessThan(-0.6);
+    expect(p.arms![1]).toBeLessThan(-0.6);
   });
 });

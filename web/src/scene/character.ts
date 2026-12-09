@@ -115,6 +115,7 @@ export function createCharacter(opts: { color: string; accessory: Accessory }) {
     arms[0].rotation.x = -p.armSwing;
     arms[1].rotation.x = -p.armSwing * (p.armSwing > 0.5 ? 1 : 0.6) + (p.armSwing > 0.5 ? 0 : Math.sin(p.armSwing * 9) * 0.2);
     if (p.armSwing > 0.8) arms[1].rotation.z = 2.4; else arms[1].rotation.z = 0.25; // raised hand when asking
+    if (p.arms) { arms[0].rotation.x = p.arms[0]; arms[1].rotation.x = p.arms[1]; arms[1].rotation.z = 0.25; }
     eyes.open.visible = p.eyes === "open";
     eyes.closed.visible = p.eyes === "closed";
     eyes.happy.visible = p.eyes === "happy";

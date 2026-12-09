@@ -1,7 +1,7 @@
 import type { AgentId, OfisEvent } from "../../src/core/events.js";
 
 export type AgentStatus = "idle" | "working" | "thinking" | "asking" | "resting" | "absent" | "meeting";
-export interface AgentView { id: AgentId; label: string; status: AgentStatus; restUntil?: string; bubble?: { text: string; until: number }; lastTaskId?: string; note?: string; project?: string }
+export interface AgentView { id: AgentId; label: string; status: AgentStatus; restUntil?: string; bubble?: { text: string; until: number }; lastTaskId?: string; note?: string; project?: string; lastSeen?: number }
 export interface Packet { id: string; from: AgentId; to: AgentId; kind: "task" | "result" | "question" | "answer"; born: number }
 export interface TaskView { title: string; to: AgentId; status: string; files: string[]; durationMs?: number; score?: number; lastText?: string; reason?: string; project?: string }
 export interface OfficeState {
@@ -41,7 +41,7 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
 
   switch (e.kind) {
     case "task_assigned":
-      setStatus(e.to, "working"); Object.assign(agent(e.to)!, { lastTaskId: e.taskId, project: projectKey(e) });
+      setStatus(e.to, "working"); Object.assign(agent(e.to)!, { lastTaskId: e.taskId, project: projectKey(e), lastSeen: Date.parse(e.ts) || now });
       packet("task"); say("claude", `${labelFor(e.to!).split(" · ")[0]}: ${e.text}`);
       if (e.taskId) s.tasks[e.taskId] = { title: e.text ?? "", to: e.to!, status: "çalışıyor", files: [], reason: e.meta?.reason as string | undefined, project: projectKey(e) };
       break;
