@@ -22,6 +22,8 @@ export interface ToolContext {
 export interface Job {
   id: string; title: string; started: number; done: boolean; delivered: boolean;
   promise: Promise<unknown>; outcome?: Record<string, unknown>;
+  /** One-line description for the reply text (kept out of the data so it is not sent twice). */
+  note?: string;
 }
 
 export function makeContext(p: Partial<Omit<ToolContext, "detect" | "emit" | "adapter" | "busy" | "running" | "slotFreed" | "jobs">> = {}): ToolContext {

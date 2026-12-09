@@ -39,7 +39,7 @@ export function registerGorevVer(server: McpServer, ctx: ToolContext) {
       const job: Job = { id, title: clip(a.gorev, 120), started: Date.now(), done: false, delivered: false, promise: Promise.resolve() };
       job.promise = runTask(ctx, { ...input, id })
         .catch((e: any): TaskOutcome => ({ durum: "hata", gorev_id: id, hata: String(e?.message ?? e) }))
-        .then(o => { job.outcome = { gorev_id: id, baslik: job.title, ...o, aciklama: describeOutcome(o) }; job.done = true; });
+        .then(o => { job.outcome = { gorev_id: id, baslik: job.title, ...o }; job.note = describeOutcome(o); job.done = true; });
       ctx.jobs.set(id, job);
       return reply(`Görev arka planda başladı (${id}). Başka işler verebilir ya da kendi işine bakabilirsin; sonucu gorev_sonuclari ile al.`, { durum: "calisiyor", gorev_id: id });
     }
@@ -65,12 +65,14 @@ export function registerGorevVer(server: McpServer, ctx: ToolContext) {
       clearTimeout(timer);
     }
     const tasks = loadState().tasks;
-    const bitenler = targets.filter(j => j.done).map(j => { j.delivered = true; return j.outcome!; });
+    const finished = targets.filter(j => j.done);
+    finished.forEach(j => (j.delivered = true));
+    const bitenler = finished.map(j => j.outcome!);
     const devam_edenler = targets.filter(j => !j.done).map(j => ({
       gorev_id: j.id, baslik: j.title, isci: tasks[j.id]?.key ?? "başlıyor (işçi seçiliyor ya da sırada bekliyor)", sure_sn: Math.round((Date.now() - j.started) / 1000),
     }));
     const text = [
-      bitenler.length ? `Biten ${bitenler.length} görev:\n${bitenler.map(o => `• ${o.gorev_id} ${o.baslik}: ${o.aciklama}`).join("\n")}` : "Yeni biten görev yok.",
+      finished.length ? `Biten ${finished.length} görev:\n${finished.map(j => `• ${j.id} ${j.title}: ${j.note}`).join("\n")}` : "Yeni biten görev yok.",
       devam_edenler.length ? `Süren ${devam_edenler.length} görev: ${devam_edenler.map(d => `${d.gorev_id} (${d.isci}, ${d.sure_sn} sn)`).join(", ")}` : "",
     ].filter(Boolean).join("\n");
     return reply(text, { bitenler, devam_edenler });
