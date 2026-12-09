@@ -39,6 +39,11 @@ describe("gemini adapter (agy)", () => {
     });
   });
 
+  it("detect: cost class per family: carbon premium, hydrogen and neon standard", async () => {
+    const i = await adapter().detect();
+    expect(i.tiers).toEqual({ "gemini-4-neon-medium": 2, "gemini-4-carbon-medium": 3, "gemini-4-hydrogen-low": 2 });
+  });
+
   it("detect: Gemini quota used up → unavailable until the reset time", async () => {
     process.env.FAKE_QUOTA_EMPTY = "1";
     const i = await adapter().detect();

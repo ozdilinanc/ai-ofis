@@ -3,7 +3,7 @@ import { createCheckpoint, sealCheckpoint } from "../core/checkpoint.js";
 import { countCall, loadState, recordRun, updateState, type TaskType } from "../core/state.js";
 import { applyError } from "../router/limits.js";
 import { clearDetectCache } from "../workers/registry.js";
-import { choose, keyOf, TEXT_ONLY_TYPES, type Choice } from "../router/router.js";
+import { choose, type TaskSize, keyOf, TEXT_ONLY_TYPES, type Choice } from "../router/router.js";
 import type { RunResult } from "../workers/types.js";
 import { clip, type ToolContext } from "./context.js";
 
@@ -11,7 +11,7 @@ export const MAX_CALLS_PER_PARENT = 5;
 const SUMMARY_MAX = 1500;
 
 export interface TaskInput {
-  prompt: string; title: string; type: TaskType; size?: "small" | "normal";
+  prompt: string; title: string; type: TaskType; size?: TaskSize;
   worker?: string; model?: string; parent?: string; approved?: boolean; outputPath?: string;
 }
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { runProcess, type ProcessResult } from "./process.js";
 import { WORKER_SUFFIX, listNewFiles, parseFinal } from "./protocol.js";
 import { classifyError } from "./errors.js";
-import type { AdapterOptions, RunRequest, RunResult, WorkerAdapter, WorkerInfo } from "./types.js";
+import type { AdapterOptions, CostTier, RunRequest, RunResult, WorkerAdapter, WorkerInfo } from "./types.js";
 
 const DEFAULT_TIMEOUT = 600_000;
 
@@ -15,11 +15,22 @@ export function makeCodexAdapter(opts: AdapterOptions & { codexHome?: string } =
   const call = (args: string[], cwd: string, stdin = "", timeoutMs = 30_000) =>
     runProcess(bin, [...pre, ...args], { cwd, stdin, timeoutMs });
 
-  function models(): string[] {
+  /**
+   * Current models from Codex's own cache, with a cost class read from each model's description
+   * ("most capable" → premium, "affordable / easier tasks" → economy). Older generations and hidden models are left out.
+   * Only slug, description and visibility are read; the cache's identity field is never touched.
+   */
+  function models(): { models: string[]; tiers: Record<string, CostTier> } {
     try {
       const j = JSON.parse(readFileSync(join(home(), "models_cache.json"), "utf8"));
-      return (j.models ?? []).map((m: any) => String(m.slug ?? "")).filter((s: string) => s && !/review|reserve/i.test(s));
-    } catch { return []; }
+      const tiers: Record<string, CostTier> = {};
+      const list = (j.models ?? [])
+        .map((m: any) => ({ slug: String(m.slug ?? ""), desc: String(m.description ?? ""), hidden: m.visibility === "hide" }))
+        .filter((m: { slug: string; desc: string; hidden: boolean }) =>
+          m.slug && !m.hidden && !/review|reserve/i.test(m.slug) && !/legacy|previous generation/i.test(m.desc));
+      for (const m of list) tiers[m.slug] = /most capable|complex/i.test(m.desc) ? 3 : /affordable|easier|simple/i.test(m.desc) ? 1 : 2;
+      return { models: list.map((m: { slug: string }) => m.slug), tiers };
+    } catch { return { models: [], tiers: {} }; }
   }
 
   function toResult(p: ProcessResult, lastFile: string, cwd: string, t0: number): RunResult {
@@ -66,7 +77,7 @@ export function makeCodexAdapter(opts: AdapterOptions & { codexHome?: string } =
         return none("giriş yapılmamış (codex login)");
       const feats = await call(["features", "list"], process.cwd());
       const canGenerateImages = /image_generation\s+\S+\s+true/i.test(feats.stdout);
-      return { id: "codex", available: true, models: models(), canGenerateImages };
+      return { id: "codex", available: true, ...models(), canGenerateImages };
     },
     run(req) {
       const args = ["exec", "--json", "-s", "workspace-write", "--skip-git-repo-check", "-C", req.cwd, ...(req.images ?? []).flatMap(i => ["-i", i]), "-"];

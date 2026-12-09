@@ -41,6 +41,20 @@ describe("codex adapter", () => {
     expect(info.reason).toContain("codex login");
   });
 
+  it("detect: cost class from each model's own description; older generations and hidden models left out", async () => {
+    writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify({ identity: { email: "gizli" }, models: [
+      { slug: "gpt-6.2-sol", description: "Fast, go-to model for coding and everyday work.", visibility: "list" },
+      { slug: "gpt-6.2-astra", description: "Our most capable model for complex coding and professional work.", visibility: "list" },
+      { slug: "gpt-reserve", description: "Fast and affordable agentic coding model.", visibility: "hide" },
+      { slug: "gpt-6.1-sol", description: "Previous generation model for coding and everyday work.", visibility: "list" },
+      { slug: "gpt-6-luna", description: "Fast and affordable model for easier tasks.", visibility: "list" },
+      { slug: "gpt-5.6-luna", description: "Legacy fast model for simpler tasks.", visibility: "list" },
+    ] }));
+    const info = await adapter().detect();
+    expect(info.models).toEqual(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]);
+    expect(info.tiers).toEqual({ "gpt-6.2-sol": 2, "gpt-6.2-astra": 3, "gpt-6-luna": 1 });
+  });
+
   it("detect: lists usable models and image support", async () => {
     const info = await adapter().detect();
     expect(info).toMatchObject({ id: "codex", available: true, canGenerateImages: true, models: ["gpt-6.2-sol", "gpt-5.6-luna"] });

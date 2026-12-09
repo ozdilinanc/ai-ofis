@@ -25,9 +25,9 @@ describe("choose", () => {
     expect(choose("image", [api, codex], fresh(), { size: "normal", now })).toMatchObject({ worker: "codex" });
   });
 
-  it("fresh state: image → codex", () => {
+  it("fresh state: image → gemini (Nano Banana)", () => {
     const c = choose("image", [codex, gemini], fresh(), { size: "normal", now });
-    expect(c).toMatchObject({ worker: "codex", model: "gpt-6.2-sol", key: "codex:gpt-6.2-sol" });
+    expect(c).toMatchObject({ worker: "gemini", model: "gemini-3-flash", key: "gemini:gemini-3-flash" });
   });
 
   it("long_read prefers gemini on priors", () => {
@@ -54,8 +54,8 @@ describe("choose", () => {
 
   it("unscored runs do not count as zero", () => {
     const s = fresh();
-    s.stats["codex:gpt-6.2-sol"] = { image: { runs: 10, scored: 0, scoreSum: 0, failures: 0, totalMs: 1 } };
-    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "codex" });
+    s.stats["gemini:gemini-3-flash"] = { image: { runs: 10, scored: 0, scoreSum: 0, failures: 0, totalMs: 1 } };
+    expect(choose("image", [codex, gemini], s, { size: "normal", now })).toMatchObject({ worker: "gemini" });
   });
 
   it("exploration only on small tasks", () => {
@@ -82,14 +82,14 @@ describe("choose", () => {
     expect(choose("long_read", [g], fresh(), { size: "normal", now })).toMatchObject({ worker: "gemini", key: "gemini", model: undefined });
   });
 
-  it("limits candidate models to 3 per worker", () => {
-    const many = { ...codex, models: ["a", "b", "c", "d", "e"] };
+  it("limits candidate models to 4 per worker", () => {
+    const many = { ...codex, models: ["a", "b", "c", "d", "e", "f"] };
     const seen = new Set<string>();
     for (let i = 0; i < 40; i++) {
       const c = choose("code", [many], fresh(), { size: "small", rng: () => 0.01, now, exclude: [...seen] });
       if (c && c !== "manual") seen.add(c.key);
     }
-    expect([...seen].sort()).toEqual(["codex:a", "codex:b", "codex:c"]);
+    expect([...seen].sort()).toEqual(["codex:a", "codex:b", "codex:c", "codex:d"]);
   });
 });
 
@@ -125,5 +125,42 @@ describe("applyError", () => {
     const later = new Date(now.getTime() + 25 * 3600_000);
     applyError(key, { kind: "rate_limit", message: "" }, later);
     expect((new Date(loadState().cooldownUntil[key]).getTime() - later.getTime()) / 60000).toBe(5);
+  });
+});
+
+// Cost classes: 1 = economy, 2 = standard, 3 = premium. The leader should not reach for the priciest model by default.
+describe("choose: cost-aware", () => {
+  const cx: WorkerInfo = { id: "codex", available: true, canGenerateImages: true,
+    models: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"], tiers: { "gpt-6.2-astra": 3, "gpt-6.2-sol": 2, "gpt-6-luna": 1 } };
+  const noExplore = () => 0.99;
+
+  it("normal work → the standard model, not the premium one", () => {
+    expect(choose("code", [cx], fresh(), { size: "normal", now, rng: noExplore })).toMatchObject({ model: "gpt-6.2-sol" });
+  });
+  it("small work → the economy model", () => {
+    expect(choose("code", [cx], fresh(), { size: "small", now, rng: noExplore })).toMatchObject({ model: "gpt-6-luna" });
+  });
+  it("large work → the premium model", () => {
+    expect(choose("code", [cx], fresh(), { size: "large", now, rng: noExplore })).toMatchObject({ model: "gpt-6.2-astra" });
+  });
+  it("the reason says the cost class", () => {
+    const c = choose("code", [cx], fresh(), { size: "normal", now, rng: noExplore });
+    expect(c && c !== "manual" && c.reason).toContain("standart");
+  });
+  it("what was learned can still win: a much better premium model beats a weak standard one", () => {
+    const s = fresh();
+    s.stats["codex:gpt-6.2-astra"] = { code: { runs: 10, scored: 10, scoreSum: 50, failures: 0, totalMs: 0 } };
+    s.stats["codex:gpt-6.2-sol"] = { code: { runs: 10, scored: 10, scoreSum: 20, failures: 0, totalMs: 0 } };
+    expect(choose("code", [cx], s, { size: "normal", now, rng: noExplore })).toMatchObject({ model: "gpt-6.2-astra" });
+  });
+  it("trying new models on small work never tries a premium one", () => {
+    const s = fresh();
+    s.stats["codex:gpt-6-luna"] = { code: { runs: 5, scored: 5, scoreSum: 20, failures: 0, totalMs: 0 } };
+    s.stats["codex:gpt-6.2-sol"] = { code: { runs: 5, scored: 5, scoreSum: 20, failures: 0, totalMs: 0 } };
+    const c = choose("code", [cx], s, { size: "small", now, rng: () => 0.01 });
+    expect(c && c !== "manual" && c.model).not.toBe("gpt-6.2-astra");
+  });
+  it("images go to Gemini (Nano Banana) before Codex when nothing is learned yet", () => {
+    expect(choose("image", [codex, gemini], fresh(), { size: "normal", now, rng: noExplore })).toMatchObject({ worker: "gemini" });
   });
 });

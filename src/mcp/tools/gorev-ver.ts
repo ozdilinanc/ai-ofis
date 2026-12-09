@@ -24,7 +24,7 @@ export function registerGorevVer(server: McpServer, ctx: ToolContext) {
     inputSchema: {
       gorev: z.string().describe("İşçiye verilecek görev, net ve bağımsız anlaşılır şekilde"),
       gorev_turu: z.enum(TASK_TYPES),
-      boyut: z.enum(["small", "normal"]).optional().describe("small: küçük iş (yeni modeller denenebilir)"),
+      boyut: z.enum(["small", "normal", "large"]).optional().describe("İşin ağırlığı; model maliyetini belirler. small: kolay/kısa iş, ekonomik model (yeni modeller de denenir). normal (varsayılan): günlük iş, standart model. large: gerçekten zor/büyük iş, güçlü ve pahalı model. Emin değilsen normal."),
       isci: z.string().optional().describe("Belirli bir işçi istiyorsan: codex, gemini"),
       model: z.string().optional(),
       ust_gorev: z.string().optional().describe("Aynı büyük işin parçalarını gruplamak için kısa bir ad"),

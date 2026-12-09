@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { runProcess, type ProcessResult } from "./process.js";
 import { WORKER_SUFFIX, listNewFiles, parseFinal } from "./protocol.js";
 import { classifyError } from "./errors.js";
-import type { AdapterOptions, RunRequest, RunResult, WorkerAdapter, WorkerInfo } from "./types.js";
+import type { AdapterOptions, CostTier, RunRequest, RunResult, WorkerAdapter, WorkerInfo } from "./types.js";
 
 // The Gemini worker runs through the Antigravity CLI (agy). Google stopped serving Gemini CLI
 // for personal accounts and subscriptions; agy uses the same Google sign-in as the Antigravity app.
@@ -16,6 +16,16 @@ function defaultBin(): string {
   const local = process.env.LOCALAPPDATA;
   const exe = local ? join(local, "agy", "bin", "agy.exe") : "";
   return exe && existsSync(exe) ? exe : "agy";
+}
+
+/**
+ * Cost class per Gemini family on the Google AI plan: carbon and argon are the heavy ("pro") models,
+ * hydrogen and neon handle everyday work. An unknown new family counts as standard until scores say otherwise.
+ */
+const FAMILY_TIER: Record<string, CostTier> = { carbon: 3, argon: 3, hydrogen: 2, neon: 2 };
+export function tierOf(model: string): CostTier {
+  const fam = /^gemini-[\d.]+-([a-z]+)/.exec(model)?.[1] ?? "";
+  return FAMILY_TIER[fam] ?? 2;
 }
 
 /** One model per Gemini family, at the most balanced effort the account offers. */
@@ -80,7 +90,7 @@ export function makeGeminiAdapter(opts: AdapterOptions = {}): WorkerAdapter {
       const models = pickModels(ids);
       if (!models.length) return none("hesapta kullanılabilir Gemini modeli görünmüyor");
       // agy has a built-in generate_image tool (checked with a real run).
-      return { id: "gemini", available: true, models, canGenerateImages: true };
+      return { id: "gemini", available: true, models, tiers: Object.fromEntries(models.map(m => [m, tierOf(m)])), canGenerateImages: true };
     },
     run(req) { return exec([], `${req.prompt}\n\n${WORKER_SUFFIX}`, req); },
     resume(sessionId, answer, req) { return exec(["--conversation", sessionId], `${answer}\n\n${WORKER_SUFFIX}`, req); },

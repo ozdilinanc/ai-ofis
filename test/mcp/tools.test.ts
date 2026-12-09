@@ -13,11 +13,11 @@ import { WORKER_SUFFIX } from "../../src/workers/protocol.js";
 import type { RunRequest, RunResult, WorkerAdapter } from "../../src/workers/types.js";
 
 type Beh = (req: RunRequest, kind: "run" | "resume", extra?: { sessionId: string; answer: string }) => Partial<RunResult> | Promise<Partial<RunResult>>;
-function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean; models?: string[]; textOnly?: boolean; note?: string } = {}) {
+function fake(id: string, beh: Beh, opts: { available?: boolean; images?: boolean; models?: string[]; textOnly?: boolean; note?: string; tiers?: Record<string, 1 | 2 | 3> } = {}) {
   const calls: { kind: string; req: RunRequest; sessionId?: string; answer?: string }[] = [];
   const a: WorkerAdapter & { calls: typeof calls } = {
     id, calls,
-    async detect() { return { id, available: opts.available ?? true, models: opts.models ?? [], textOnly: opts.textOnly, note: opts.note, canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
+    async detect() { return { id, available: opts.available ?? true, models: opts.models ?? [], tiers: opts.tiers, textOnly: opts.textOnly, note: opts.note, canGenerateImages: opts.images ?? true, reason: opts.available === false ? "yok" : undefined }; },
     async run(req) { calls.push({ kind: "run", req }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "run")) }; },
     async resume(sessionId, answer, req) { calls.push({ kind: "resume", req, sessionId, answer }); return { ok: true, text: "", files: [], durationMs: 5, ...(await beh(req, "resume", { sessionId, answer })) }; },
   };
@@ -68,17 +68,17 @@ describe("leader tools", () => {
     expect(r.needsUserApproval).toBe(true);
   });
 
-  it("gorev_ver image → codex, prompt ends with suffix, events and stats", async () => {
-    const codex = fake("codex", () => ({ text: "resim hazır", files: ["robot.png"] }));
-    const gem = fake("gemini", () => ({ text: "x" }));
+  it("gorev_ver image → gemini (Nano Banana) first, prompt ends with suffix, events and stats", async () => {
+    const codex = fake("codex", () => ({ text: "x" }));
+    const gem = fake("gemini", () => ({ text: "resim hazır", files: ["robot.png"] }));
     const { call } = await connect([codex, gem]);
     const r = await call("gorev_ver", { gorev: "Robot çiz", gorev_turu: "image" });
-    expect(r).toMatchObject({ durum: "bitti", isci: "codex", ozet: "resim hazır", dosyalar: ["robot.png"] });
-    expect(codex.calls[0].req.prompt.startsWith("Robot çiz")).toBe(true);
-    expect(gem.calls).toHaveLength(0);
+    expect(r).toMatchObject({ durum: "bitti", isci: "gemini", ozet: "resim hazır", dosyalar: ["robot.png"] });
+    expect(gem.calls[0].req.prompt.startsWith("Robot çiz")).toBe(true);
+    expect(codex.calls).toHaveLength(0);
     expect(kinds()).toEqual(["task_assigned", "task_done"]);
-    expect(loadState().stats.codex.image!.runs).toBe(1);
-    expect(loadState().daily.calls.codex).toBe(1);
+    expect(loadState().stats.gemini.image!.runs).toBe(1);
+    expect(loadState().daily.calls.gemini).toBe(1);
   });
 
   it("gorev_ver with isci but no model runs one of that worker's models", async () => {
@@ -91,14 +91,14 @@ describe("leader tools", () => {
     expect(codex.calls).toHaveLength(0);
   });
 
-  it("rate_limit → cooldown event, falls back to gemini", async () => {
-    const codex = fake("codex", () => ({ ok: false, error: { kind: "rate_limit", message: "429" } }));
-    const gem = fake("gemini", () => ({ text: "gemini yaptı" }));
+  it("rate_limit → cooldown event, falls back to the other worker", async () => {
+    const gem = fake("gemini", () => ({ ok: false, error: { kind: "rate_limit", message: "429" } }));
+    const codex = fake("codex", () => ({ text: "codex yaptı" }));
     const { call } = await connect([codex, gem]);
     const r = await call("gorev_ver", { gorev: "Robot çiz", gorev_turu: "image" });
-    expect(r).toMatchObject({ durum: "bitti", isci: "gemini" });
+    expect(r).toMatchObject({ durum: "bitti", isci: "codex" });
     expect(kinds()).toEqual(["task_assigned", "worker_cooldown", "task_failed", "task_assigned", "task_done"]);
-    expect(loadState().cooldownUntil.codex).toBeDefined();
+    expect(loadState().cooldownUntil.gemini).toBeDefined();
   });
 
   it("question flow: soru then soruyu_cevapla resumes the same session", async () => {
@@ -178,6 +178,16 @@ describe("leader tools", () => {
     const { call } = await connect([api]);
     const r = await call("ekip_durumu");
     expect(r.isciler[0]).toMatchObject({ anahtar: "aistudio:g", sadece_metin: true, not: "gizli kod gönderme" });
+  });
+
+  it("ekip_durumu shows each model's cost class; gorev_ver large picks the premium model, normal the standard one", async () => {
+    const cx = fake("codex", () => ({ text: "ok" }), { models: ["astra", "sol"], tiers: { astra: 3, sol: 2 } });
+    const { call } = await connect([cx]);
+    const rows = (await call("ekip_durumu")).isciler;
+    expect(rows.map((r: any) => r.maliyet)).toEqual(["güçlü (pahalı)", "standart"]);
+    await call("gorev_ver", { gorev: "zor iş", gorev_turu: "code", boyut: "large" });
+    await call("gorev_ver", { gorev: "günlük iş", gorev_turu: "code" });
+    expect(cx.calls.map(c => c.req.model)).toEqual(["astra", "sol"]);
   });
 
   it("toplanti: max 3 participants, 2 rounds, round 2 sees others", async () => {
