@@ -1,6 +1,6 @@
-import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { appendEvent, type OfisEvent } from "../core/events.js";
+import { projectRef } from "../core/paths.js";
 
 type Ev = Omit<OfisEvent, "id" | "ts">;
 const clip = (s: unknown, n: number) => { const t = String(s ?? ""); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
@@ -8,7 +8,7 @@ const clip = (s: unknown, n: number) => { const t = String(s ?? ""); return t.le
 /** Maps a Claude Code hook payload (stdin JSON) to an office event; null = not shown. */
 export function hookToEvent(input: any): Ev | null {
   if (!input || typeof input !== "object") return null;
-  const base = { session: String(input.session_id ?? "oturum"), project: basename(String(input.cwd ?? process.cwd()).replace(/[\/]+$/, "")) };
+  const base = { session: String(input.session_id ?? "oturum"), ...projectRef(String(input.cwd ?? process.cwd())) };
   switch (input.hook_event_name) {
     case "SessionStart": return { ...base, kind: "session_start", from: "claude", text: input.source };
     case "UserPromptSubmit": return { ...base, kind: "user_prompt", from: "kullanici", to: "claude", text: clip(input.prompt, 200) };

@@ -145,8 +145,39 @@ describe("several projects in one office", () => {
   const b1 = () => ev({ kind: "task_assigned", from: "claude", to: "gemini", taskId: "b1", text: "araştır", project: "blog" });
 
   it("projectsOf: each project once, most recently active first", () => {
-    expect(projectsOf([a1(), b1(), ev({ kind: "tool_use", project: "focus" })])).toEqual(["focus", "blog"]);
+    expect(projectsOf([a1(), b1(), ev({ kind: "tool_use", project: "focus" })]).map(p => p.key)).toEqual(["focus", "blog"]);
+    expect(projectsOf([a1()])).toEqual([{ key: "focus", label: "focus" }]);
     expect(projectsOf([])).toEqual([]);
+  });
+
+  // Same folder name in two places (C:/isler/backend and C:/okul/backend): two projects, told apart by the parent folder.
+  const at = (path: string, p: Partial<OfisEvent>) => ev({ project: "backend", projectPath: path, ...p });
+  const isler = () => at("c:/isler/backend", { kind: "task_assigned", from: "claude", to: "codex", taskId: "i1", text: "api" });
+  const okul = () => at("c:/okul/backend", { kind: "task_assigned", from: "claude", to: "gemini", taskId: "o1", text: "ödev" });
+
+  it("same-named projects in different folders stay apart, labelled with their parent folder", () => {
+    expect(projectsOf([isler(), okul()])).toEqual([
+      { key: "c:/okul/backend", label: "backend · okul" },
+      { key: "c:/isler/backend", label: "backend · isler" },
+    ]);
+  });
+
+  it("a filter by path shows only that folder's work", () => {
+    expect(visibleFor(okul(), "c:/isler/backend")).toBe(false);
+    const s = replay([isler(), okul()], "c:/okul/backend", T);
+    expect(Object.keys(s.tasks)).toEqual(["o1"]);
+    expect(s.agents.codex).toBeUndefined();
+  });
+
+  it("agents and tasks remember the project key, not just the name", () => {
+    const s = reduce(initialState(), okul(), T);
+    expect(s.agents.gemini.project).toBe("c:/okul/backend");
+    expect(s.tasks.o1.project).toBe("c:/okul/backend");
+  });
+
+  it("old events without a path still group by name", () => {
+    expect(visibleFor(a1(), "focus")).toBe(true);
+    expect(reduce(initialState(), a1(), T).agents.codex.project).toBe("focus");
   });
 
   it("visibleFor: no filter shows all; a filter shows its project; account-wide worker events show everywhere", () => {

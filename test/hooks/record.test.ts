@@ -9,6 +9,14 @@ beforeEach(() => { freshHome(); });
 const base = { session_id: "sess-1", cwd: "C:/projeler/focus", transcript_path: "x" };
 
 describe("hookToEvent", () => {
+  it("carries the full project path, so same-named folders stay apart", () => {
+    const a = hookToEvent({ ...base, cwd: "C:/isler/backend", hook_event_name: "SessionStart" })!;
+    const b = hookToEvent({ ...base, cwd: "C:/okul/backend", hook_event_name: "SessionStart" })!;
+    expect(a.project).toBe("backend");
+    expect(b.project).toBe("backend");
+    expect(a.projectPath).toBeTruthy();
+    expect(a.projectPath).not.toBe(b.projectPath);
+  });
   it("SessionStart", () => {
     expect(hookToEvent({ ...base, hook_event_name: "SessionStart", source: "startup" })).toMatchObject({ kind: "session_start", session: "sess-1", project: "focus" });
   });

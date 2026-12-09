@@ -12,6 +12,8 @@ export type EventKind =
 
 export interface OfisEvent {
   id: string; ts: string; session: string; project: string; kind: EventKind;
+  /** Full folder path (see projectRef): tells same-named projects apart. Missing on old events. */
+  projectPath?: string;
   from?: AgentId; to?: AgentId; taskId?: string; text?: string; files?: string[];
   durationMs?: number; score?: number; meta?: Record<string, unknown>;
 }

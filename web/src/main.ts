@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { OfisEvent } from "../../src/core/events.js";
-import { initialState, projectsOf, reduce, replay, tick, visibleFor, type OfficeState, type AgentStatus } from "./reducer.js";
+import { initialState, projectsOf, reduce, replay, tick, visibleFor, type OfficeState, type AgentStatus, type ProjectRef } from "./reducer.js";
 import { createCharacter } from "./scene/character.js";
 import { poseFor } from "./scene/pose.js";
 import { appearanceFor, deskSpot } from "./scene/layout.js";
 import { buildDesk, buildRoom, buildSkillBoard, DOOR, INTERN_SEATS, MEETING_CENTER } from "./scene/room.js";
-import { renderDrawer, renderHud } from "./ui/panels.js";
+import { projectLabel, renderDrawer, renderHud } from "./ui/panels.js";
 
 const stage = document.getElementById("stage")!;
 const overlay = document.getElementById("overlay")!;
@@ -102,7 +102,7 @@ let live = false;
 // Several projects share one office: the log is kept here and the view is rebuilt for the picked project.
 const MAX_EVENTS = 2000;
 const events: OfisEvent[] = [];
-let projects: string[] = [];
+let projects: ProjectRef[] = [];
 let filter: string | undefined = localStorage.getItem("ofis.proje") || undefined;
 const hud = () => renderHud(hudEl, state, live, { projects, filter, onPick: pickProject });
 
@@ -113,7 +113,7 @@ function pickProject(p: string | undefined) {
   sync();
 }
 
-function select(id: string | null) { selected = id; renderDrawer(drawerEl, state, selected); }
+function select(id: string | null) { selected = id; renderDrawer(drawerEl, state, selected, projects); }
 drawerEl.addEventListener("click", e => { if ((e.target as HTMLElement).closest(".close")) select(null); });
 addEventListener("keydown", e => { if (e.key === "Escape") select(null); });
 
@@ -156,14 +156,15 @@ function sync() {
   // in the all-projects view a working agent shows which project it works for
   const showProject = !filter && projects.length > 1;
   for (const [id, a] of actors) {
-    const p = showProject ? state.agents[id]?.project : undefined;
+    const key = showProject ? state.agents[id]?.project : undefined;
+    const p = key ? projectLabel(projects, key) : undefined;
     if ((a.tag.dataset.project ?? "") === (p ?? "")) continue;
     if (p) { const small = document.createElement("small"); small.textContent = p; a.tag.replaceChildren(a.tag.dataset.label ?? "", small); a.tag.dataset.project = p; }
     else { a.tag.textContent = a.tag.dataset.label ?? ""; delete a.tag.dataset.project; }
     a.tag.classList.toggle("with-project", !!p);
   }
   hud();
-  if (selected) renderDrawer(drawerEl, state, selected);
+  if (selected) renderDrawer(drawerEl, state, selected, projects);
 }
 
 function apply(e: OfisEvent) {
@@ -216,7 +217,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime, now = performance.now();
   const next = tick(state, Date.now());
-  if (next !== state) { state = next; hud(); if (selected) renderDrawer(drawerEl, state, selected); }
+  if (next !== state) { state = next; hud(); if (selected) renderDrawer(drawerEl, state, selected, projects); }
 
   if (!reduceMotion && now > pausedUntil) { orbitAngle += dt * 0.04; placeCamera(); }
 

@@ -41,9 +41,9 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
 
   switch (e.kind) {
     case "task_assigned":
-      setStatus(e.to, "working"); Object.assign(agent(e.to)!, { lastTaskId: e.taskId, project: e.project });
+      setStatus(e.to, "working"); Object.assign(agent(e.to)!, { lastTaskId: e.taskId, project: projectKey(e) });
       packet("task"); say("claude", `${labelFor(e.to!).split(" · ")[0]}: ${e.text}`);
-      if (e.taskId) s.tasks[e.taskId] = { title: e.text ?? "", to: e.to!, status: "çalışıyor", files: [], reason: e.meta?.reason as string | undefined, project: e.project };
+      if (e.taskId) s.tasks[e.taskId] = { title: e.text ?? "", to: e.to!, status: "çalışıyor", files: [], reason: e.meta?.reason as string | undefined, project: projectKey(e) };
       break;
     case "task_question":
       setStatus(e.from, "asking"); packet("question"); say(e.from, `❓ ${e.text}`);
@@ -115,16 +115,33 @@ export function reduce(prev: OfficeState, e: OfisEvent, now: number): OfficeStat
 // Limits, cooldowns and the roster belong to the user's accounts, not to one project: they show in every view.
 const ACCOUNT_WIDE = new Set(["worker_status", "worker_cooldown"]);
 
-/** Projects seen in the log, most recently active first. */
-export function projectsOf(events: OfisEvent[]): string[] {
-  const out: string[] = [];
-  for (let i = events.length - 1; i >= 0; i--) { const p = events[i].project; if (p && !out.includes(p)) out.push(p); }
-  return out;
+/** What tells projects apart: the full folder path; old events without one fall back to the folder name. */
+export const projectKey = (e: Pick<OfisEvent, "project" | "projectPath">): string => e.projectPath ?? e.project;
+
+export interface ProjectRef { key: string; label: string }
+
+/**
+ * Projects seen in the log, most recently active first. The label is the folder name; when two folders
+ * share a name (C:/isler/backend, C:/okul/backend) the parent folder is added: "backend · isler".
+ */
+export function projectsOf(events: OfisEvent[]): ProjectRef[] {
+  const names = new Map<string, string>();   // key → folder name, most recent first
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]; if (!e.project) continue;
+    const k = projectKey(e); if (!names.has(k)) names.set(k, e.project);
+  }
+  const count = new Map<string, number>();
+  for (const n of names.values()) count.set(n, (count.get(n) ?? 0) + 1);
+  return [...names].map(([key, name]) => {
+    if ((count.get(name) ?? 0) < 2 || key === name) return { key, label: name };
+    const parts = key.split("/").filter(Boolean);
+    return { key, label: `${name} · ${parts.at(-2) ?? key}` };
+  });
 }
 
-/** Whether an event belongs in the view for `filter` (undefined = all projects). */
+/** Whether an event belongs in the view for `filter` (a project key; undefined = all projects). */
 export function visibleFor(e: OfisEvent, filter: string | undefined): boolean {
-  return !filter || e.project === filter || ACCOUNT_WIDE.has(e.kind);
+  return !filter || projectKey(e) === filter || ACCOUNT_WIDE.has(e.kind);
 }
 
 /** Builds the office for one project (or all) from history: no packets, no bubbles. */
